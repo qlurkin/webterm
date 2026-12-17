@@ -1,0 +1,20 @@
+NAME
+wasm2wat - show a WebAssembly program as text
+
+SYNOPSIS
+wasm2wat PROGRAM [-o FILE.wat]
+
+DESCRIPTION
+The opposite of wat2wasm: read the bytes of a WebAssembly program and
+write them in the WebAssembly text format. It works on any program,
+even one compiled from C: you can see what the compiler made.
+
+OPTIONS
+-o FILE.wat   Write the text into a file instead of the screen.
+
+EXAMPLES
+wasm2wat /bin/hello
+cc hello.c -o hello && wasm2wat hello | less
+
+SEE ALSO
+wat2wasm(1), cc(1)

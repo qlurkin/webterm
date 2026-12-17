@@ -15,6 +15,7 @@ A file starting with #!/bin/sh can be run directly after chmod +x.
 SHELL SYNTAX
 'text' "text $VAR"   quoting: spaces stay inside one argument
 $VAR ${VAR} $?       variables; $? is the status of the last command
+$(command)           replaced by what command prints: echo "Today: $(date)"
 ~                    your home directory
 * ? [abc]            file name patterns: *.py, file?.txt
 cmd > file           write the output into file (>> adds to it)
@@ -30,6 +31,8 @@ NAME=value           set a variable
 EXAMPLES
 sh hello.sh
 sh -c "cd /; ls"
+echo "There are $(ls /bin | wc -l) commands"
+wc -l $(ls *.py)
 
 SEE ALSO
-env(1), chmod(1)
+true(1), false(1), env(1), chmod(1)

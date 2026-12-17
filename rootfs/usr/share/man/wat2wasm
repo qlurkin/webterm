@@ -1,0 +1,29 @@
+NAME
+wat2wasm - turn WebAssembly text into a program
+
+SYNOPSIS
+wat2wasm FILE.wat [-o PROGRAM]
+
+DESCRIPTION
+A WebAssembly program is a binary file: bytes, not text. The
+WebAssembly text format (.wat) is the same program written as words,
+one instruction per word, like an assembly language. wat2wasm
+translates the text into the binary program: hello.wat gives hello,
+which runs with ./hello.
+
+Mistakes are reported with their line and column.
+
+The translation is done by WABT, the WebAssembly Binary Toolkit. It is
+downloaded the first time.
+
+OPTIONS
+-o PROGRAM    The name of the program to write.
+
+EXAMPLES
+cp /usr/src/hello.wat .
+nano hello.wat              change the message
+wat2wasm hello.wat
+./hello
+
+SEE ALSO
+wasm2wat(1), hello(1), cc(1)

@@ -1,0 +1,42 @@
+#!js
+// wasm2wat - show a WebAssembly program as text
+// usage: wasm2wat PROGRAM [-o FILE.wat]
+// The opposite of wat2wasm: decodes the bytes of a binary program into the
+// WebAssembly text format. Try: wasm2wat /bin/hello
+const WABT = 'https://cdn.jsdelivr.net/npm/wabt@1.0.39/+esm';
+let wabt = null;
+
+export default async function main(sys) {
+  const argv = sys.argv.slice(1);
+  let out = null;
+  const i = argv.indexOf('-o');
+  if (i >= 0) { out = argv[i + 1]; argv.splice(i, 2); }
+  if (argv.length !== 1 || out === undefined) { sys.stderr.write('usage: wasm2wat PROGRAM [-o FILE.wat]\n'); return 1; }
+  let bytes;
+  try { bytes = sys.fs.readBytes(argv[0]); }
+  catch (e) { sys.stderr.write(`wasm2wat: ${argv[0]}: ${e.reason || e.message}\n`); return 1; }
+  if (!(bytes[0] === 0 && bytes[1] === 0x61 && bytes[2] === 0x73 && bytes[3] === 0x6d)) {
+    sys.stderr.write(`wasm2wat: ${argv[0]}: not a WebAssembly program (it does not start with \\0asm)\n`);
+    return 1;
+  }
+  if (!wabt) {
+    if (sys.tty.isatty(sys.stderr)) sys.stderr.write('\x1b[2mLoading WABT…\x1b[0m\r');
+    try { wabt = await (await import(WABT)).default(); }
+    catch (e) { sys.stderr.write(`wasm2wat: could not download WABT (${e.message})\n`); return 1; }
+    if (sys.tty.isatty(sys.stderr)) sys.stderr.write('\x1b[K');
+  }
+  let mod;
+  try {
+    mod = wabt.readWasm(bytes, { readDebugNames: true });
+    mod.generateNames();
+    mod.applyNames();
+    const text = mod.toText({ foldExprs: false, inlineExport: true });
+    if (out) sys.fs.writeFile(out, text); else sys.stdout.write(text);
+    return 0;
+  } catch (e) {
+    sys.stderr.write(`wasm2wat: ${e.path ? e.path + ': ' + e.reason : String(e.message || e).trimEnd()}\n`);
+    return 1;
+  } finally {
+    mod?.destroy();
+  }
+}

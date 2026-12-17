@@ -13,10 +13,13 @@ format, is /usr/src/hello.wat.
 It talks to the system through WASI calls: args_get to read its
 arguments, fd_write to write on file descriptor 1 (the screen).
 
+To change it, copy the source, edit it, and translate it again:
+cp /usr/src/hello.wat . && nano hello.wat && wat2wasm hello.wat
+
 EXAMPLES
 hello
 hello Ada
 xxd /bin/hello | head -n 3
 
 SEE ALSO
-upper(1), xxd(1)
+upper(1), wat2wasm(1), wasm2wat(1), cc(1), xxd(1)

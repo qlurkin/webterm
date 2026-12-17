@@ -47,7 +47,14 @@ home directory, /home/student).
    python            the interactive interpreter (Ctrl+D to quit)
    nano hello.py     change the program, then run it again!
 
-6. Make your own command
+6. C and WebAssembly
+   cc hello.c -o hello   compile a C program...
+   ./hello Ada           ...and run it
+   wasm2wat hello | less see the WebAssembly the compiler made
+   cp /usr/src/hello.wat .   a program written directly in WebAssembly text:
+   wat2wasm hello.wat        change it with nano, then translate it again
+
+7. Make your own command
    mkdir ~/bin
    nano ~/bin/hi            write:  #!/bin/python
                                     print("hi!")
@@ -55,7 +62,7 @@ home directory, /home/student).
    export PATH=$PATH:~/bin  tell the shell to look in ~/bin too
    hi
 
-7. Make it yours
+8. Make it yours
    colorscheme              list the color schemes
    colorscheme dracula      change the colors
    nano ~/.config/webterm.toml   change the colors, font and prompt

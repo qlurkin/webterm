@@ -1,0 +1,21 @@
+NAME
+true - do nothing, successfully
+
+SYNOPSIS
+true
+
+DESCRIPTION
+Do nothing, and end with the exit status 0.
+
+Every program ends with a number, its exit status: 0 means success,
+anything else means failure. The shell keeps it in $? and uses it
+for && (run the next command only after a success) and || (only
+after a failure).
+
+EXAMPLES
+true; echo $?                     prints 0
+true && echo "after a success"
+true || echo "never printed"
+
+SEE ALSO
+false(1), sh(1)

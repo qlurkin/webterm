@@ -1,0 +1,57 @@
+#!js
+// wat2wasm - turn a WebAssembly text file (.wat) into a program
+// usage: wat2wasm FILE.wat [-o OUTPUT]
+// Writes the binary program to OUTPUT (default: FILE without .wat, so that
+// "wat2wasm hello.wat" makes "hello", which runs with ./hello).
+// The conversion is done by WABT, the WebAssembly Binary Toolkit, which is
+// itself a WebAssembly program: it is downloaded the first time.
+const WABT = 'https://cdn.jsdelivr.net/npm/wabt@1.0.39/+esm';
+let wabt = null; // kept between runs
+
+export default async function main(sys) {
+  const { opts, args } = parse(sys.argv.slice(1));
+  if (opts.error || args.length !== 1) {
+    sys.stderr.write((opts.error ? `wat2wasm: ${opts.error}\n` : '') + 'usage: wat2wasm FILE.wat [-o OUTPUT]\n');
+    return 1;
+  }
+  const input = args[0];
+  let text;
+  try { text = sys.fs.stat(input).binary ? null : sys.fs.readFile(input); }
+  catch (e) { sys.stderr.write(`wat2wasm: ${input}: ${e.reason || e.message}\n`); return 1; }
+  if (typeof text !== 'string') { sys.stderr.write(`wat2wasm: ${input}: this is a binary file, not text\n`); return 1; }
+
+  if (!wabt) {
+    if (sys.tty.isatty(sys.stderr)) sys.stderr.write('\x1b[2mLoading WABT…\x1b[0m\r');
+    try { wabt = await (await import(WABT)).default(); }
+    catch (e) { sys.stderr.write(`wat2wasm: could not download WABT (${e.message})\n`); return 1; }
+    if (sys.tty.isatty(sys.stderr)) sys.stderr.write('\x1b[K');
+  }
+
+  let mod;
+  try {
+    mod = wabt.parseWat(input, text);
+    mod.resolveNames();
+    mod.validate();
+    const { buffer } = mod.toBinary({ write_debug_names: true });
+    const output = opts.o ?? input.replace(/\.wat$/, '') + (input.endsWith('.wat') ? '' : '.wasm');
+    sys.fs.writeFile(output, buffer, { mode: 0o755 }); // a program: executable
+    return 0;
+  } catch (e) {
+    if (e.code) { sys.stderr.write(`wat2wasm: ${e.path}: ${e.reason}\n`); return 1; }
+    // WABT's messages look like "hello.wat:12:5: error: ..." followed by the line
+    sys.stderr.write(String(e.message || e).replace(/^parseWat failed:\n?|^validate failed:\n?/, '').trimEnd() + '\n');
+    return 1;
+  } finally {
+    mod?.destroy();
+  }
+}
+
+function parse(argv) {
+  const opts = {}, args = [];
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '-o') { if (argv[i + 1] === undefined) opts.error = '-o needs a file name'; opts.o = argv[++i]; }
+    else if (argv[i].startsWith('-') && argv[i] !== '-') opts.error = `unknown option ${argv[i]}`;
+    else args.push(argv[i]);
+  }
+  return { opts, args };
+}

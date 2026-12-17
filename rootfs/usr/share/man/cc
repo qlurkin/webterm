@@ -1,0 +1,49 @@
+NAME
+cc - compile C programs
+
+SYNOPSIS
+cc [-o PROGRAM] FILE.c...
+cc -E FILE.c
+cc -c FILE.c
+
+DESCRIPTION
+Compile C source files into a program. Without -o, the program is
+named a.wasm. Run it like any command: ./hello
+
+The program is WebAssembly, the language of the virtual processor of
+this computer. The compiler is itself a WebAssembly program: xcc, by
+tyfkda (MIT license, see /usr/share/doc/xcc/LICENSE).
+
+Compiled programs can use the terminal (printf, scanf, getchar...),
+their arguments (argc, argv) and files (fopen, fgets, fprintf, remove,
+rename, mkdir...). Ctrl+C stops them.
+
+OPTIONS
+-o PROGRAM    The name of the program to write.
+-I DIR        Also look for #include files in DIR.
+-D NAME=VAL   Define a macro, like #define NAME VAL.
+-E            Only run the preprocessor: show the code after
+              #include and #define are replaced.
+-c            Compile to an object file (FILE.o), without linking.
+
+FILES
+/bin/cc         the compiler
+/usr/include    the header files: stdio.h, stdlib.h, string.h...
+                (try: less /usr/include/stdio.h)
+/usr/lib        the C library: printf and the others, already
+                compiled (wlibc.a), and the code that starts a
+                program and calls main (wcrt0.a)
+
+LIMITS
+This is a small compiler. It knows C11, but its library is not
+complete, and goto can only jump forward or out of a block. An error
+that names a file may say "No such file or directory" when the real
+reason is different (for example, a read-only directory).
+
+EXAMPLES
+cc hello.c -o hello && ./hello
+cc -E hello.c | less        what the preprocessor makes
+xxd hello | head -n 2       the program starts with \0asm
+
+SEE ALSO
+wat2wasm(1), xxd(1), hello(1)

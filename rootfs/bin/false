@@ -1,0 +1,8 @@
+#!js
+// false - do nothing, unsuccessfully
+// usage: false
+// Ends with the exit status 1, which means "failure". Useful with && and ||,
+// and to see how exit statuses work: false; echo $?
+export default async function main() {
+  return 1;
+}

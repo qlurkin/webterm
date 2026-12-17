@@ -17,4 +17,4 @@ echo hello | upper
 upper < data/poem.txt
 
 SEE ALSO
-hello(1)
+hello(1), wat2wasm(1)

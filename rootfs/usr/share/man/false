@@ -1,0 +1,16 @@
+NAME
+false - do nothing, unsuccessfully
+
+SYNOPSIS
+false
+
+DESCRIPTION
+Do nothing, and end with the exit status 1: a failure.
+
+EXAMPLES
+false; echo $?                    prints 1
+false || echo "after a failure"
+false && echo "never printed"
+
+SEE ALSO
+true(1), sh(1)

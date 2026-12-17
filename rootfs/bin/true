@@ -1,0 +1,8 @@
+#!js
+// true - do nothing, successfully
+// usage: true
+// Ends with the exit status 0, which means "success". Useful with && and ||,
+// and to see how exit statuses work: true; echo $?
+export default async function main() {
+  return 0;
+}

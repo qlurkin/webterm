@@ -37,9 +37,13 @@ function describe(sys, path) {
   let text;
   if (st.binary) {
     // for a WebAssembly program, look at the first line of its source code
-    const src = `/usr/src/${path.split('/').pop()}.wat`;
-    if (!sys.fs.isFile(src)) return '(WebAssembly program)';
-    text = '\n' + sys.fs.readFile(src);
+    // (or at its manual page)
+    const name = path.split('/').pop();
+    const src = `/usr/src/${name}.wat`;
+    const man = `/usr/share/man/${name}`;
+    if (sys.fs.isFile(src)) text = '\n' + sys.fs.readFile(src);
+    else if (sys.fs.isFile(man)) return sys.fs.readFile(man).match(/^NAME\n\S+\s+-\s+(.*)$/m)?.[1] ?? '';
+    else return '(WebAssembly program)';
   } else {
     text = sys.fs.readFile(path);
   }
@@ -61,6 +65,7 @@ function explain(sys, name) {
     sys.stdout.write(`${path} is a WebAssembly program (machine code for a virtual processor).\n`);
     const src = `/usr/src/${name}.wat`;
     if (sys.fs.isFile(src)) sys.stdout.write(`Its source code is in ${src}  (try: cat ${src})\n`);
+    if (sys.fs.isFile(`/usr/share/man/${name}`)) sys.stdout.write(`Read its manual with: man ${name}\n`);
     return 0;
   }
   const lines = sys.fs.readFile(path).split('\n');
