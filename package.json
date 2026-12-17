@@ -1,0 +1,14 @@
+{
+  "name": "webterm",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A simulated computer with a terminal, for teaching",
+  "type": "module",
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "start": "node serve.mjs"
+  },
+  "devDependencies": {
+    "wabt": "^1.0.39"
+  }
+}
