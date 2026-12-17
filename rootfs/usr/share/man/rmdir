@@ -1,0 +1,12 @@
+NAME
+rmdir - remove empty directories
+
+SYNOPSIS
+rmdir DIRECTORY...
+
+DESCRIPTION
+Remove each DIRECTORY, which must be empty. To remove a directory and
+everything inside, use rm -r.
+
+SEE ALSO
+mkdir(1), rm(1)

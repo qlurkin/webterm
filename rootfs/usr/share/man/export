@@ -1,0 +1,19 @@
+NAME
+export - set environment variables
+
+SYNOPSIS
+export NAME=VALUE...
+export
+
+DESCRIPTION
+Give a value to environment variables. Without argument, print all
+of them. Writing NAME=VALUE alone on a line does the same.
+
+On a real Unix system export is built into the shell, like cd.
+
+EXAMPLES
+export PATH=$PATH:~/bin     also look for commands in ~/bin
+GREETING=hello              then: echo $GREETING
+
+SEE ALSO
+env(1), unset(1), which(1)

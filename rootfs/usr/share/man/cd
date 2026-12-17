@@ -1,0 +1,35 @@
+NAME
+cd - change the current directory
+
+SYNOPSIS
+cd [DIRECTORY]
+cd -
+
+DESCRIPTION
+Make DIRECTORY the current (working) directory: the place where
+relative paths start from. The prompt shows where you are.
+
+Without argument, go to your home directory ($HOME). With -, go back
+to the previous directory ($OLDPWD).
+
+PATHS
+/          the root, the top of the tree
+~          your home directory
+.          the current directory
+..         the parent directory
+/home/x    an absolute path: starts at the root
+data/x     a relative path: starts at the current directory
+
+NOTES
+On a real Unix system, cd is not a program: it is built into the
+shell, because a program cannot change the current directory of the
+shell that started it. This simulated computer allows it, so that
+cd can be a file in /bin like the other commands.
+
+EXAMPLES
+cd /usr/src       absolute path
+cd ../..          two levels up
+cd                back home
+
+SEE ALSO
+pwd(1), ls(1), hier(7)

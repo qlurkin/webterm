@@ -1,0 +1,19 @@
+NAME
+mkdir - make directories
+
+SYNOPSIS
+mkdir [-p] DIRECTORY...
+
+DESCRIPTION
+Create each DIRECTORY. Its parent must exist, unless -p is given.
+
+OPTIONS
+-p     Create the missing parent directories too, and do not complain
+       if the directory already exists.
+
+EXAMPLES
+mkdir projects
+mkdir -p projects/python/week1
+
+SEE ALSO
+rmdir(1), rm(1), cd(1)

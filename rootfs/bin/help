@@ -17,11 +17,19 @@ export default async function main(sys) {
       const p = `${dir}/${n}`;
       if (seen.has(n) || !sys.fs.isFile(p) || !sys.fs.stat(p).executable) continue;
       seen.add(n);
+      if (hidden(sys, p)) continue;
       sys.stdout.write(`  \x1b[1m${n.padEnd(9)}\x1b[0m ${describe(sys, p)}\n`);
     }
   }
   sys.stdout.write('\nKeys: Tab completes names, Up/Down recall commands, Ctrl+C stops a program,\nCtrl+L clears the screen.\n');
   return 0;
+}
+
+// A command whose header contains "@hidden" is not listed (but "help NAME" works).
+function hidden(sys, path) {
+  if (sys.fs.stat(path).binary) return false;
+  const header = sys.fs.readFile(path).split('\n').slice(0, 20);
+  return header.some((l) => /^\s*(\/\/|#).*@hidden/.test(l));
 }
 
 function describe(sys, path) {
@@ -60,7 +68,7 @@ function explain(sys, name) {
   for (const line of lines.slice(1)) {
     const m = line.match(/^\s*(?:\/\/|#)( ?)(.*)$/);
     if (!m) break;
-    doc.push(m[2]);
+    if (!m[2].includes('@hidden')) doc.push(m[2]);
   }
   sys.stdout.write((doc.length ? doc.join('\n') : `${name}: no help available`) + `\n\nFile: ${path} (see its code with: cat ${path})\n`);
   return 0;

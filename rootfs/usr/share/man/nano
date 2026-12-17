@@ -1,0 +1,30 @@
+NAME
+nano - a simple text editor
+
+SYNOPSIS
+nano [-l] [FILE]
+
+DESCRIPTION
+Edit FILE, or a new file. The bottom lines remind the main keys;
+^ means the Ctrl key: ^S is Ctrl+S.
+
+OPTIONS
+-l     Show line numbers (useful with Python error messages).
+
+KEYS
+^S        save                ^O   save under another name
+^X        exit (asks whether to save the changes)
+^K        cut the line        ^U   paste the cut lines
+^F        search              ^C   show the cursor position
+^A, ^E    start / end of the line (also Home and End)
+PgUp, PgDn  move one screen   ^G   help
+
+Tab inserts 4 spaces. Enter keeps the indentation of the line, which
+is convenient for Python. Pasted text is inserted as it is.
+
+EXAMPLES
+nano hello.py
+nano -l ~/.config/webterm.toml
+
+SEE ALSO
+cat(1), python(1), webterm.toml(5)

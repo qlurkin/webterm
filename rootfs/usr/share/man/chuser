@@ -1,0 +1,18 @@
+NAME
+chuser - change your user name
+
+SYNOPSIS
+chuser NEW_NAME
+
+DESCRIPTION
+Change your user name. Your home directory is renamed too:
+/home/OLD_NAME becomes /home/NEW_NAME, with all your files, and HOME,
+USER and the prompt are updated.
+
+A user name has at most 32 characters: lowercase letters, digits,
+- and _, starting with a letter.
+
+factory-reset gives you back the name "student".
+
+SEE ALSO
+whoami(1), factory-reset(1)

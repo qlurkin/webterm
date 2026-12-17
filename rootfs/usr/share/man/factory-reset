@@ -1,0 +1,18 @@
+NAME
+factory-reset - reset the whole computer
+
+SYNOPSIS
+factory-reset [-y]
+
+DESCRIPTION
+Reset everything, as if the computer was brand new: all the files,
+the user name, the variables and the history. Then restart.
+
+This command is protected: it can never be deleted or changed. If
+PATH is broken, type its full name: /bin/factory-reset
+
+OPTIONS
+-y     Do not ask for confirmation.
+
+SEE ALSO
+resetfs(1)

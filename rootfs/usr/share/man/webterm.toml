@@ -1,0 +1,37 @@
+NAME
+webterm.toml - settings of the terminal
+
+SYNOPSIS
+~/.config/webterm.toml
+
+DESCRIPTION
+A text file in TOML format: [sections], and key = value lines.
+Strings are "quoted", # starts a comment. Changes apply as soon as
+the file is saved. Mistakes are shown before the next prompt.
+
+[TERMINAL] SECTION
+colorscheme = "dracula"     a file of /etc/colorschemes
+font_size = 15              6 to 48
+font_family = "Menlo"
+cursor_blink = true         true or false
+cursor_style = "block"      "block", "underline" or "bar"
+
+[PROMPT] SECTION
+format = '...'      the prompt, written in 'single quotes'.
+                    These codes are replaced:
+\u user   \h computer name   \w directory   \W last part of it
+\t time   \d date   \? status of the last command
+\$ $ sign   \n new line
+{red} {green} {yellow} {blue} {magenta} {cyan} {white} {black}
+{bright_red}... {bold} {dim} {italic} {underline} {reset}
+{#ff8800} any color
+
+EXAMPLE
+[terminal]
+colorscheme = "nord"
+
+[prompt]
+format = '{cyan}\w{reset} > '
+
+SEE ALSO
+colorscheme(1), nano(1)

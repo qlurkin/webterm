@@ -1,0 +1,16 @@
+NAME
+head - print the first lines
+
+SYNOPSIS
+head [-n COUNT] [FILE]...
+
+DESCRIPTION
+Print the first 10 lines (or COUNT lines) of each file, or of the
+standard input.
+
+EXAMPLES
+head -n 3 poem.txt
+history | head
+
+SEE ALSO
+tail(1), cat(1)

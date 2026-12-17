@@ -1,0 +1,18 @@
+NAME
+colorscheme - change the colors of the terminal
+
+SYNOPSIS
+colorscheme
+colorscheme NAME
+
+DESCRIPTION
+Without argument, list the color schemes with a preview; * marks the
+current one. With NAME, use that scheme: the choice is written in
+~/.config/webterm.toml and applies at once.
+
+FILES
+/etc/colorschemes/          the color schemes
+~/.config/colorschemes/     your own (copy one and change it)
+
+SEE ALSO
+webterm.toml(5)

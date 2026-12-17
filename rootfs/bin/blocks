@@ -1,5 +1,6 @@
 #!js
 // blocks - fit the falling pieces together; full lines disappear
+// @hidden (not listed by help: an easter egg)
 // usage: blocks
 // Keys: left/right move   up rotate   down drop faster   space drop at once
 //       p pause   q quit   r restart

@@ -1,0 +1,30 @@
+NAME
+grep - print the lines that match a pattern
+
+SYNOPSIS
+grep [-i] [-n] [-v] [-c] PATTERN [FILE]...
+
+DESCRIPTION
+Print the lines of the files (or of the standard input) that contain
+PATTERN. On the terminal, the matching parts are shown in red.
+
+PATTERN is a regular expression: ^ the start of the line, $ its end,
+. any character, * repeat the previous one, [abc] one of a, b or c,
+a|b a or b.
+
+OPTIONS
+-i     Ignore the difference between upper and lower case.
+-n     Show the line numbers.
+-v     Print the lines that do NOT match.
+-c     Only print how many lines match.
+
+EXIT STATUS
+0 if a line matched, 1 if none, 2 on error. See it with echo $?.
+
+EXAMPLES
+grep sun data/poem.txt
+grep -n "^def " *.py
+ls /bin | grep "^c"
+
+SEE ALSO
+wc(1), less(1)

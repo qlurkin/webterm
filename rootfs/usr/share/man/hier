@@ -1,0 +1,23 @@
+NAME
+hier - how the directories are organized
+
+DESCRIPTION
+All the files form one tree, starting at the root, /.
+
+/            the root of the tree
+/bin         the programs (commands): ls, cat, python...
+/etc         system settings: hostname, motd (welcome message),
+             colorschemes/
+/home        the users' home directories
+/home/NAME   your home (~): your files, and your settings in
+             hidden files such as ~/.config/webterm.toml
+/tmp         temporary files
+/usr         more system files:
+/usr/src     source code of the WebAssembly programs
+/usr/share   data used by programs: man pages, images...
+/var         files from the web server, read-only (see mount)
+
+A real Linux system has the same main directories, and many more.
+
+SEE ALSO
+cd(1), tree(1), mount(1)

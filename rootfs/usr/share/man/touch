@@ -1,0 +1,12 @@
+NAME
+touch - create empty files, or update their date
+
+SYNOPSIS
+touch FILE...
+
+DESCRIPTION
+Create each FILE if it does not exist, empty. If it exists, only set
+its date of last change to now (see ls -l).
+
+SEE ALSO
+nano(1), ls(1)

@@ -1,0 +1,22 @@
+NAME
+echo - print text
+
+SYNOPSIS
+echo [-n] [-e] [TEXT]...
+
+DESCRIPTION
+Print the arguments, separated by spaces, followed by a newline.
+The shell replaces variables before echo runs: try echo $HOME.
+
+OPTIONS
+-n     Do not print the final newline.
+-e     Understand \n (newline), \t (tab) and \\ (backslash).
+
+EXAMPLES
+echo Hello world
+echo "My home is $HOME"
+echo hello > file.txt     write into a file
+echo more >> file.txt     add at the end of a file
+
+SEE ALSO
+cat(1), sh(1)

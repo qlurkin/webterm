@@ -1,0 +1,35 @@
+NAME
+sh - the shell, run shell scripts
+
+SYNOPSIS
+sh FILE [ARG]...
+sh -c COMMANDS
+
+DESCRIPTION
+The shell is the program that reads your commands. sh FILE runs the
+commands written in FILE, one per line. In the script, $1, $2... are
+the arguments, $# their number, $@ all of them.
+
+A file starting with #!/bin/sh can be run directly after chmod +x.
+
+SHELL SYNTAX
+'text' "text $VAR"   quoting: spaces stay inside one argument
+$VAR ${VAR} $?       variables; $? is the status of the last command
+~                    your home directory
+* ? [abc]            file name patterns: *.py, file?.txt
+cmd > file           write the output into file (>> adds to it)
+cmd < file           read the input from file
+cmd 2> file          write the error messages into file
+cmd1 | cmd2          the output of cmd1 is the input of cmd2
+cmd1 ; cmd2          one after the other
+cmd1 && cmd2         cmd2 only if cmd1 succeeded
+cmd1 || cmd2         cmd2 only if cmd1 failed
+NAME=value           set a variable
+# comment            ignored
+
+EXAMPLES
+sh hello.sh
+sh -c "cd /; ls"
+
+SEE ALSO
+env(1), chmod(1)

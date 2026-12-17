@@ -1,0 +1,15 @@
+NAME
+help - list the commands
+
+SYNOPSIS
+help [COMMAND]
+
+DESCRIPTION
+Without argument, list the commands found in the directories of PATH,
+with a short description. With COMMAND, show the comment written at
+the top of its program file.
+
+For a complete description of a command, use man.
+
+SEE ALSO
+man(1), which(1)

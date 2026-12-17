@@ -1,0 +1,22 @@
+NAME
+hello - say hello (a WebAssembly program)
+
+SYNOPSIS
+hello [NAME]
+
+DESCRIPTION
+Print a greeting. This program is not written in JavaScript like most
+commands here: it is a WebAssembly binary, machine code for a virtual
+processor. Its source code, written by hand in WebAssembly text
+format, is /usr/src/hello.wat.
+
+It talks to the system through WASI calls: args_get to read its
+arguments, fd_write to write on file descriptor 1 (the screen).
+
+EXAMPLES
+hello
+hello Ada
+xxd /bin/hello | head -n 3
+
+SEE ALSO
+upper(1), xxd(1)

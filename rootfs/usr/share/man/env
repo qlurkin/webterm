@@ -1,0 +1,27 @@
+NAME
+env - print the environment, or run a command in a modified one
+
+SYNOPSIS
+env
+env NAME=VALUE... COMMAND [ARG]...
+
+DESCRIPTION
+Every program receives a list of variables, the environment, as
+NAME=VALUE pairs. Without argument, env prints them.
+
+With NAME=VALUE pairs and a command, env runs the command with these
+variables changed, without changing them for the shell.
+
+IMPORTANT VARIABLES
+PATH      the directories where the shell looks for commands
+HOME      your home directory
+USER      your user name
+PWD       the current directory
+OLDPWD    the previous directory (cd -)
+
+EXAMPLES
+env
+env USER=someone whoami
+
+SEE ALSO
+export(1), unset(1), sh(1)

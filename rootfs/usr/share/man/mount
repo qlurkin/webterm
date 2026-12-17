@@ -1,0 +1,16 @@
+NAME
+mount - show where the files come from
+
+SYNOPSIS
+mount
+
+DESCRIPTION
+On a computer, a disk, a USB stick or a network folder is "mounted"
+on a directory: its files appear there as part of the same tree.
+
+Here, everything is kept in your browser, except /var: its files are
+downloaded from the web server each time the page opens, and it is
+read-only.
+
+SEE ALSO
+hier(7)

@@ -1,0 +1,32 @@
+NAME
+ls - list directory contents
+
+SYNOPSIS
+ls [-a] [-l] [-1] [FILE]...
+
+DESCRIPTION
+List the files of each directory given, or of the current directory.
+For a file, show its name. On the terminal, directories are shown in
+blue and executable files (programs) in green.
+
+OPTIONS
+-a     Also show hidden files, whose name starts with a dot, and the
+       special entries . (this directory) and .. (the parent).
+-l     Long format: one file per line with its type and permissions,
+       its size in bytes (for a directory: the number of entries)
+       and the date of its last change.
+-1     One name per line.
+
+THE LONG FORMAT
+-rwxr-xr-x  357 Dec 17 15:01 fizzbuzz.py
+The first character is d for a directory, - for a file. Then come
+three groups of permissions, for the owner, the group and the
+others: r (read), w (write), x (execute), or - when missing.
+
+EXAMPLES
+ls -l /bin        details of all the commands
+ls -a             show hidden files too
+ls *.py           only the Python files
+
+SEE ALSO
+cd(1), tree(1), chmod(1)

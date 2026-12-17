@@ -1,0 +1,25 @@
+NAME
+date - print the date and time
+
+SYNOPSIS
+date [-u] [+FORMAT]
+
+DESCRIPTION
+Print the current date and time.
+
+OPTIONS
+-u        Universal time (UTC) instead of local time.
++FORMAT   Choose what to print. In FORMAT, these codes are replaced:
+          %Y year     %m month (01-12)   %d day (01-31)
+          %H hour     %M minute          %S second
+          %A weekday  %B month name      %j day of the year
+          %a %b       short names        %e day without 0
+          %I hour (01-12)   %p AM/PM     %y year (2 digits)
+          %s seconds since 1 January 1970 (Unix time)
+          %Z time zone   %F = %Y-%m-%d   %T = %H:%M:%S
+          %n newline     %% a % sign
+
+EXAMPLES
+date +%H:%M
+date "+%A %d %B %Y"
+date +%F > today.txt

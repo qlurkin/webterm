@@ -1,5 +1,6 @@
 #!js
 // matrix - digital rain, like in the movie The Matrix
+// @hidden (not listed by help: an easter egg)
 // usage: matrix [-c COLOR] [-s SPEED]
 //   -c COLOR  green (default), red, blue, cyan, yellow, magenta, or rainbow
 //   -s SPEED  from 1 (slow) to 10 (fast), default 5

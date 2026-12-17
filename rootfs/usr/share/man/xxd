@@ -1,0 +1,25 @@
+NAME
+xxd - show the bytes of a file
+
+SYNOPSIS
+xxd [-l LENGTH] [FILE]
+
+DESCRIPTION
+Show the bytes of a file (or of the standard input) in hexadecimal.
+Each line has the position of its first byte, 16 bytes in
+hexadecimal (two digits each), and the same bytes as text, with a dot
+for those that are not printable characters.
+
+Everything in a computer is bytes: text is just bytes that stand for
+letters (A is 41, a is 61, a newline is 0a).
+
+OPTIONS
+-l LENGTH   Show only the first LENGTH bytes.
+
+EXAMPLES
+xxd hello.py
+xxd -l 16 /bin/hello   a WebAssembly program starts with 00 61 73 6d
+echo Hi | xxd
+
+SEE ALSO
+cat(1), hello(1)

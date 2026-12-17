@@ -1,0 +1,96 @@
+#!js
+// man - show the manual page of a command
+// usage: man COMMAND      the manual of COMMAND (q to quit)
+//        man -k WORD      search WORD in the descriptions of all the commands
+//        man man          how to use man
+// Manual pages are text files in /usr/share/man. A command without one gets a
+// page made from the comment at the top of its file.
+const MAN = '/usr/share/man';
+
+export default async function main(sys) {
+  const args = sys.argv.slice(1);
+  if (!args.length) { sys.stderr.write('What manual page do you want?\nFor example, try: man ls\n'); return 1; }
+  if (args[0] === '-k') return apropos(sys, args.slice(1).join(' '));
+
+  let status = 0;
+  for (const name of args) {
+    const text = findPage(sys, name);
+    if (text === null) { sys.stderr.write(`No manual entry for ${name}\n`); status = 16; continue; }
+    const pageText = format(name, text);
+    if (!sys.tty.isatty(sys.stdout)) { sys.stdout.write(strip(pageText)); continue; }
+    // show it with the pager, like a real man does: man ... | less
+    await sys.exec(['less'], { stdin: textInput(pageText) });
+  }
+  return status;
+}
+
+/** The text of the page: a file in /usr/share/man, or the command's own comments. */
+function findPage(sys, name) {
+  if (!/^[\w.+-]+$/.test(name)) return null;
+  if (sys.fs.isFile(`${MAN}/${name}`)) return sys.fs.readFile(`${MAN}/${name}`);
+  const path = sys.which(name);
+  if (!path || !sys.fs.isFile(path) || sys.fs.stat(path).binary) return null;
+  // Build a page from the comment block at the top of the program.
+  const doc = [];
+  for (const line of sys.fs.readFile(path).split('\n').slice(1)) {
+    const m = line.match(/^\s*(?:\/\/|#)( ?)(.*)$/);
+    if (!m) break;
+    if (!m[2].includes('@hidden')) doc.push(m[2]);
+  }
+  if (!doc.length) return null;
+  const [first, ...rest] = doc;
+  const usage = [];
+  while (rest.length && /^(usage:|\s)/.test(rest[0])) usage.push(rest.shift().replace(/^usage:\s*/, ''));
+  while (rest.length && !rest[0].trim()) rest.shift();
+  return `NAME\n${first}\n\nSYNOPSIS\n${usage.join('\n') || name}\n` +
+    (rest.length ? `\nDESCRIPTION\n${rest.join('\n')}\n` : '') + `\nFILES\n${path}\n`;
+}
+
+/** Headings (lines in CAPITALS) in bold, the rest indented, a title line on top. */
+function format(name, text) {
+  const title = `${name.toUpperCase()}(1)`;
+  const middle = 'WebTerm Manual';
+  const width = 72;
+  const gap = Math.max(1, Math.floor((width - middle.length) / 2) - title.length);
+  let out = `${title}${' '.repeat(gap)}${middle}${' '.repeat(Math.max(1, width - title.length * 2 - gap - middle.length))}${title}\n\n`;
+  for (const line of text.replace(/\n+$/, '').split('\n')) {
+    if (/^[A-Z][A-Z .]*$/.test(line)) out += `\x1b[1m${line}\x1b[0m\n`;
+    else out += (line ? '       ' + line : '') + '\n';
+  }
+  return out;
+}
+
+function apropos(sys, word) {
+  if (!word) { sys.stderr.write('usage: man -k WORD\n'); return 1; }
+  const names = new Set();
+  if (sys.fs.isDir(MAN)) for (const n of sys.fs.readdir(MAN)) names.add(n);
+  for (const dir of (sys.env.PATH || '').split(':')) {
+    if (dir && sys.fs.isDir(dir)) for (const n of sys.fs.readdir(dir)) names.add(n);
+  }
+  let found = 0;
+  for (const name of [...names].sort()) {
+    const page = findPage(sys, name);
+    const line = page?.match(/^NAME\n(.*)$/m)?.[1];
+    if (line && line.toLowerCase().includes(word.toLowerCase()) && !isHidden(sys, name)) {
+      sys.stdout.write(line + '\n');
+      found++;
+    }
+  }
+  if (!found) { sys.stdout.write(`${word}: nothing appropriate.\n`); return 16; }
+  return 0;
+}
+
+// easter eggs are not revealed by man -k
+function isHidden(sys, name) {
+  const path = sys.which(name);
+  if (!path || !sys.fs.isFile(path) || sys.fs.stat(path).binary) return false;
+  return sys.fs.readFile(path).split('\n').slice(0, 20).some((l) => /^\s*(\/\/|#).*@hidden/.test(l));
+}
+
+const strip = (s) => s.replace(/\x1b\[[0-9;]*m/g, '');
+
+/** A standard input that gives `text` and then "end of file". */
+function textInput(text) {
+  let rest = text;
+  return { isTTY: false, read: async () => { const r = rest; rest = null; return r; } };
+}

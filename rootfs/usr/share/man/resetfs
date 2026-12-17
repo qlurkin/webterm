@@ -1,0 +1,16 @@
+NAME
+resetfs - restore the files to their original state
+
+SYNOPSIS
+resetfs
+
+DESCRIPTION
+Put every file back as it was at the beginning: your own files are
+lost, deleted or changed files come back. It asks for confirmation.
+Your user name, variables and history are kept.
+
+This command is protected: it can never be deleted or changed. If
+PATH is broken, type its full name: /bin/resetfs
+
+SEE ALSO
+factory-reset(1)

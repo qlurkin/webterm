@@ -1,0 +1,31 @@
+NAME
+man - read the manual
+
+SYNOPSIS
+man COMMAND
+man -k WORD
+
+DESCRIPTION
+Show the manual page of COMMAND. Pages have sections: NAME, SYNOPSIS
+(how to type it: [x] means optional, ... means "can be repeated"),
+DESCRIPTION, OPTIONS, EXAMPLES and SEE ALSO (related pages, with their
+section number in parentheses).
+
+The page is shown with the less pager: Space for the next page, b to
+go back, /word to search, q to quit.
+
+OPTIONS
+-k WORD   List the commands whose description contains WORD.
+
+FILES
+/usr/share/man   one text file per page. A command without a file
+                 gets a page made from the comment at the top of its
+                 program.
+
+EXAMPLES
+man ls
+man -k file
+man hier          how the directories are organized
+
+SEE ALSO
+help(1), less(1)

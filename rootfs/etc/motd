@@ -7,5 +7,6 @@ Welcome to WebTerm, a small simulated computer.
 Everything you do stays in this browser.
 
   [1mhelp[0m              list the commands
+  [1mman ls[0m            the manual of a command (q to quit)
   [1mcat README.txt[0m    start the guided tour
 

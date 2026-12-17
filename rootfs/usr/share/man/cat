@@ -1,0 +1,23 @@
+NAME
+cat - print files
+
+SYNOPSIS
+cat [-n] [FILE]...
+
+DESCRIPTION
+Print the content of each FILE, one after the other ("concatenate").
+Without FILE, or when FILE is -, read the standard input: type some
+lines, then Ctrl+D to finish.
+
+Binary files (such as /bin/hello) are not printed: use xxd(1).
+
+OPTIONS
+-n     Number the lines.
+
+EXAMPLES
+cat poem.txt
+cat part1.txt part2.txt > whole.txt
+cat > notes.txt      (type, then Ctrl+D)
+
+SEE ALSO
+less(1), head(1), tail(1), xxd(1)

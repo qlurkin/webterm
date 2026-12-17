@@ -1,5 +1,6 @@
 #!js
 // snake - eat the apples, grow longer, do not bite yourself!
+// @hidden (not listed by help: an easter egg)
 // usage: snake
 // Keys: arrows (or WASD / HJKL) to turn   p pause   q quit   r restart
 // Your best score is kept in ~/.scores

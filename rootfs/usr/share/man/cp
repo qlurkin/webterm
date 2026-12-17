@@ -1,0 +1,21 @@
+NAME
+cp - copy files and directories
+
+SYNOPSIS
+cp [-r] SOURCE DEST
+cp [-r] SOURCE... DIRECTORY
+
+DESCRIPTION
+Copy SOURCE to DEST. If DEST is an existing directory, the copy goes
+inside it with the same name. An existing file is replaced.
+
+OPTIONS
+-r     Copy directories and everything they contain.
+
+EXAMPLES
+cp hello.py hello2.py
+cp /var/examples/fizzbuzz.py ~
+cp -r data data-backup
+
+SEE ALSO
+mv(1), rm(1)

@@ -1,0 +1,12 @@
+NAME
+unset - remove environment variables
+
+SYNOPSIS
+unset NAME...
+
+DESCRIPTION
+Remove the variables NAME. Try unset PATH, then ls: the shell does
+not know where to find programs any more. /bin/ls still works.
+
+SEE ALSO
+env(1), export(1)

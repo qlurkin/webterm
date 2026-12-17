@@ -21,6 +21,7 @@ home directory, /home/student).
    wc poem.txt       count its lines, words and characters
    grep sun poem.txt find the lines containing "sun"
    img /usr/share/images/landscape.svg     show a picture
+   less README.txt   read a long file (Space: next page, q: quit)
 
 3. Creating files
    mkdir projects    make a directory
@@ -62,7 +63,8 @@ home directory, /home/student).
    chuser ada               change your user name (and your home directory)
 
 Tips: Tab completes names, the Up arrow recalls previous commands,
-Ctrl+C stops a running program.
+Ctrl+C stops a running program. Every command has a manual: man ls,
+man man; and man hier explains the directories. man -k WORD searches.
 
 Broke something? "resetfs" restores the files, "factory-reset" restores
 everything. These two commands are protected: they cannot be deleted or

@@ -1,0 +1,19 @@
+NAME
+tree - show directories as a tree
+
+SYNOPSIS
+tree [-a] [DIRECTORY]
+
+DESCRIPTION
+Show DIRECTORY (or the current directory) and everything inside it,
+indented like a family tree, then count the directories and files.
+
+OPTIONS
+-a     Show hidden files too.
+
+EXAMPLES
+tree /
+tree ~
+
+SEE ALSO
+ls(1), hier(7)

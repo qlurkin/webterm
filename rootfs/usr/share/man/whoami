@@ -1,0 +1,11 @@
+NAME
+whoami - print your user name
+
+SYNOPSIS
+whoami
+
+DESCRIPTION
+Print the name of the current user (the USER variable).
+
+SEE ALSO
+chuser(1)

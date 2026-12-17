@@ -1,0 +1,20 @@
+NAME
+upper - convert text to upper case (a WebAssembly program)
+
+SYNOPSIS
+upper
+
+DESCRIPTION
+Read the standard input and write it in upper case. Type lines, then
+Ctrl+D to finish, or use a pipe.
+
+It is a WebAssembly program; its source code is /usr/src/upper.wat.
+It reads with the WASI call fd_read on file descriptor 0 (standard
+input) and writes with fd_write on 1 (standard output).
+
+EXAMPLES
+echo hello | upper
+upper < data/poem.txt
+
+SEE ALSO
+hello(1)

@@ -1,5 +1,6 @@
 #!js
 // minesweeper - find the mines without stepping on one
+// @hidden (not listed by help: an easter egg)
 // usage: minesweeper [-e | -h]
 //   -e  easy: 9 x 9, 10 mines      (default) medium: 16 x 16, 40 mines
 //   -h  hard: 30 x 16, 99 mines

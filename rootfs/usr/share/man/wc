@@ -1,0 +1,19 @@
+NAME
+wc - count lines, words and characters
+
+SYNOPSIS
+wc [-l] [-w] [-c] [FILE]...
+
+DESCRIPTION
+Print the number of lines, words and bytes of each file (or of the
+standard input), and a total when there are several files.
+
+OPTIONS
+-l     only the lines     -w   only the words     -c   only the bytes
+
+EXAMPLES
+wc data/poem.txt
+ls /bin | wc -l           how many commands?
+
+SEE ALSO
+grep(1)

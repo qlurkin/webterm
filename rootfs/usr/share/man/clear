@@ -1,0 +1,8 @@
+NAME
+clear - clear the screen
+
+SYNOPSIS
+clear
+
+DESCRIPTION
+Clear the terminal. Ctrl+L does the same while typing a command.

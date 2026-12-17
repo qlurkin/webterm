@@ -1,0 +1,16 @@
+NAME
+history - show the commands typed before
+
+SYNOPSIS
+history [-c]
+
+DESCRIPTION
+Print the list of the commands you typed, oldest first. The Up and
+Down arrow keys bring them back on the command line.
+
+OPTIONS
+-c     Clear the history.
+
+EXAMPLES
+history | tail -n 5
+history | grep python

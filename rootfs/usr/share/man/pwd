@@ -1,0 +1,12 @@
+NAME
+pwd - print the current directory
+
+SYNOPSIS
+pwd
+
+DESCRIPTION
+Print the absolute path of the current (working) directory. It is
+also kept in the PWD environment variable.
+
+SEE ALSO
+cd(1)

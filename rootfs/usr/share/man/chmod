@@ -1,0 +1,26 @@
+NAME
+chmod - change the permissions of files
+
+SYNOPSIS
+chmod MODE FILE...
+
+DESCRIPTION
+Each file has permissions for its owner (u), its group (g) and the
+others (o): r to read, w to write, x to execute. A file needs x to be
+run as a program. ls -l shows them, e.g. -rwxr-xr-x.
+
+MODE can be symbolic:
++x       add execute for everybody     -x   remove it
+u+x      add execute for the owner     go-w remove write for others
+or a number with one octal digit per group (r=4, w=2, x=1):
+755      rwxr-xr-x                      644  rw-r--r--
+
+NOTES
+Here, only the x permission is checked: there is a single user.
+
+EXAMPLES
+chmod +x myscript.py
+chmod 644 notes.txt
+
+SEE ALSO
+ls(1), sh(1)

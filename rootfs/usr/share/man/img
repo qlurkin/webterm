@@ -1,0 +1,22 @@
+NAME
+img - show a picture in the terminal
+
+SYNOPSIS
+img [-w WIDTH] IMAGE...
+
+DESCRIPTION
+Show PNG, JPEG, GIF, WebP, BMP or SVG pictures, as wide as the
+terminal (or WIDTH characters).
+
+A terminal only shows characters, but each has a foreground and a
+background color. The character ▀ paints the top half of its cell in
+the foreground color: so one character shows two pixels, one above
+the other.
+
+EXAMPLES
+img /usr/share/images/landscape.svg
+img -w 40 /usr/share/images/mandelbrot.png
+img photo.jpg > photo.txt     then: cat photo.txt
+
+SEE ALSO
+xxd(1)

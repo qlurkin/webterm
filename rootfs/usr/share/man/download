@@ -1,0 +1,23 @@
+NAME
+download - copy files to your real computer
+
+SYNOPSIS
+download FILE
+download DIRECTORY
+download FILE... -o NAME.zip
+
+DESCRIPTION
+Ask the browser to download FILE: it goes to your usual download
+folder. A directory, or several files, are packed into one zip
+archive, built by the program itself (read it with cat /bin/download).
+
+To bring files INTO this computer, drag them from your desktop onto
+the terminal: they are copied into the current directory.
+
+EXAMPLES
+download hello.py
+download data
+download *.py -o my-programs.zip
+
+SEE ALSO
+cp(1)

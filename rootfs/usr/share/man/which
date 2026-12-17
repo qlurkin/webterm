@@ -1,0 +1,17 @@
+NAME
+which - show which file a command runs
+
+SYNOPSIS
+which COMMAND...
+
+DESCRIPTION
+When you type a command, the shell looks for a file with that name in
+each directory of the PATH variable, in order, and runs the first
+executable one. which shows which file that is.
+
+EXAMPLES
+which ls
+which python
+
+SEE ALSO
+env(1), export(1)

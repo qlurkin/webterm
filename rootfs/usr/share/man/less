@@ -1,0 +1,27 @@
+NAME
+less - read a long text one screen at a time
+
+SYNOPSIS
+less [FILE]
+COMMAND | less
+
+DESCRIPTION
+Show a file, or the output of a command, one screen at a time.
+
+KEYS
+Space, f, PgDn    next page
+b, PgUp           previous page
+Down, j, Enter    one line down        Up, k   one line up
+d / u             half a page down / up
+g / G             the top / the end
+/WORD             search WORD (n: next match, N: previous one)
+q                 quit
+
+When its output is not the terminal, less works like cat.
+
+EXAMPLES
+less README.txt
+ls -l /bin | less
+
+SEE ALSO
+cat(1), man(1)

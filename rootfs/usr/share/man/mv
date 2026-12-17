@@ -1,0 +1,17 @@
+NAME
+mv - move or rename files and directories
+
+SYNOPSIS
+mv SOURCE DEST
+mv SOURCE... DIRECTORY
+
+DESCRIPTION
+Rename SOURCE to DEST, or move it into DEST if DEST is a directory.
+There is no separate rename command: renaming is moving.
+
+EXAMPLES
+mv draft.txt final.txt
+mv *.txt data/
+
+SEE ALSO
+cp(1), rm(1)

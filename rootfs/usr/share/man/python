@@ -1,0 +1,36 @@
+NAME
+python - run Python programs
+
+SYNOPSIS
+python
+python FILE [ARG]...
+python -c CODE [ARG]...
+python -V
+
+DESCRIPTION
+Run the program in FILE. The arguments are in sys.argv. Without FILE,
+start the interactive interpreter: type Python and see the result at
+once; leave with exit() or Ctrl+D.
+
+This is the real Python (CPython), compiled to WebAssembly by the
+Pyodide project. It is loaded the first time, which takes a few
+seconds.
+
+Programs can read and write files in /home and /tmp, and read /var.
+input() reads from the keyboard; Ctrl+C stops a running program.
+
+OPTIONS
+-c CODE   Run CODE instead of a file.
+-V        Print the version.
+
+SCRIPTS
+A file starting with the line #!/bin/python can be run like a
+command after chmod +x: ./myscript.py
+
+EXAMPLES
+python hello.py
+python wordcount.py data/poem.txt
+python -c "print(2**100)"
+
+SEE ALSO
+nano(1), chmod(1), sh(1)

@@ -1,0 +1,139 @@
+#!js
+// less - read a long text one screen at a time
+// usage: less [FILE]
+//        COMMAND | less
+// Keys: Down/Up or j/k one line   Space/PgDn or f next page   b/PgUp previous page
+//       g top   G end   /WORD search   n next match   N previous match   q quit
+// When the output is not the terminal (less FILE > copy), it works like cat.
+export default async function main(sys) {
+  const file = sys.argv[1];
+  let text;
+  try {
+    text = file && file !== '-' ? sys.fs.readFile(file) : await sys.stdin.readAll();
+  } catch (e) {
+    sys.stderr.write(`less: ${file}: ${e.reason || e.message}\n`);
+    return 1;
+  }
+  if (!sys.tty.isatty(sys.stdout)) { sys.stdout.write(text); return 0; }
+  return page(sys, text, file && file !== '-' ? file : '');
+}
+
+/** The pager: shows `text` one screen at a time until q is pressed. */
+async function page(sys, text, title = '') {
+  const source = text.replace(/\t/g, '    ').replace(/\n$/, '').split('\n');
+  let lines = [];          // source lines cut to the screen width
+  let top = 0;
+  let search = '';
+  let message = '';
+  let prompt = null;       // text typed after "/"
+
+  const layout = () => {
+    lines = source.flatMap((l) => wrap(l, sys.tty.cols));
+    top = Math.max(0, Math.min(top, lines.length - (sys.tty.rows - 1)));
+  };
+  const pageSize = () => sys.tty.rows - 1;
+  const maxTop = () => Math.max(0, lines.length - pageSize());
+
+  const render = () => {
+    let out = '\x1b[H';
+    for (let r = 0; r < pageSize(); r++) {
+      const l = lines[top + r];
+      out += `\x1b[${r + 1};1H\x1b[K` + (l === undefined ? '\x1b[2m~\x1b[0m' : highlight(l, search));
+    }
+    let status;
+    if (prompt !== null) status = '/' + prompt;
+    else if (message) status = `\x1b[7m${message}\x1b[0m`;
+    else if (top >= maxTop()) status = '\x1b[7m(END)\x1b[0m';
+    else status = `\x1b[7m${title ? title + ' ' : ''}line ${top + 1}/${lines.length} (${Math.round(((top + pageSize()) / lines.length) * 100)}%)  q: quit\x1b[0m`;
+    out += `\x1b[${sys.tty.rows};1H\x1b[K${status}`;
+    sys.tty.write(out);
+  };
+
+  const find = (from, step) => {
+    if (!search) return;
+    const needle = search.toLowerCase();
+    for (let i = from; i >= 0 && i < lines.length; i += step) {
+      if (strip(lines[i]).toLowerCase().includes(needle)) { top = Math.min(i, maxTop()); return; }
+    }
+    message = `Pattern not found: ${search}`;
+  };
+
+  let done;
+  const finished = new Promise((r) => { done = r; });
+  const release = sys.tty.raw((data) => {
+    for (const k of splitKeys(data)) {
+      message = '';
+      if (prompt !== null) {                      // typing a search
+        if (k === '\r') { search = prompt; prompt = null; find(top + 1, 1); }
+        else if (k === '\x1b' || k === '\x03') prompt = null;
+        else if (k === '\x7f') prompt = prompt.slice(0, -1);
+        else if (k.length === 1 && k >= ' ') prompt += k;
+        continue;
+      }
+      switch (k) {
+        case 'q': case 'Q': case '\x03': case '\x1b': done(); return;
+        case '\x1b[B': case 'j': case '\r': case 'e': top = Math.min(maxTop(), top + 1); break;
+        case '\x1b[A': case 'k': case 'y': top = Math.max(0, top - 1); break;
+        case ' ': case 'f': case '\x1b[6~': top = Math.min(maxTop(), top + pageSize()); break;
+        case 'b': case '\x1b[5~': top = Math.max(0, top - pageSize()); break;
+        case 'd': top = Math.min(maxTop(), top + Math.floor(pageSize() / 2)); break;
+        case 'u': top = Math.max(0, top - Math.floor(pageSize() / 2)); break;
+        case 'g': case '<': case '\x1b[H': top = 0; break;
+        case 'G': case '>': case '\x1b[F': top = maxTop(); break;
+        case '/': prompt = ''; break;
+        case 'n': find(top + 1, 1); break;
+        case 'N': find(top - 1, -1); break;
+        case 'h': message = 'Space: next page  b: back  /: search  n: next match  q: quit'; break;
+      }
+    }
+    render();
+  });
+  const offResize = sys.tty.onResize(() => { layout(); render(); });
+  sys.tty.write('\x1b[?1049h\x1b[?25l');
+  try {
+    layout();
+    render();
+    await finished;
+  } finally {
+    offResize();
+    release();
+    sys.tty.write('\x1b[0m\x1b[2J\x1b[?25h\x1b[?1049l');
+  }
+  return 0;
+}
+
+const strip = (s) => s.replace(/\x1b\[[0-9;]*m/g, '');
+
+/** Cut a line (which may contain color codes) into pieces of `width` visible characters. */
+function wrap(line, width) {
+  const out = [];
+  let cur = '', n = 0;
+  for (const part of line.split(/(\x1b\[[0-9;]*m)/)) {
+    if (part.startsWith('\x1b[')) { cur += part; continue; }
+    for (const ch of part) {
+      if (n === width) { out.push(cur); cur = ''; n = 0; }
+      cur += ch; n++;
+    }
+  }
+  out.push(cur);
+  return out;
+}
+
+function highlight(line, search) {
+  if (!search || line.includes('\x1b')) return line;
+  const re = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+  return line.replace(re, (m) => `\x1b[7m${m}\x1b[0m`);
+}
+
+function splitKeys(data) {
+  const keys = [];
+  for (let i = 0; i < data.length;) {
+    if (data[i] === '\x1b' && (data[i + 1] === '[' || data[i + 1] === 'O')) {
+      let j = i + 2;
+      while (j < data.length && !/[@-~]/.test(data[j])) j++;
+      keys.push(data[i + 1] === 'O' ? '\x1b[' + data[j] : data.slice(i, j + 1));
+      i = j + 1;
+    } else { keys.push(data[i]); i++; }
+  }
+  return keys;
+}

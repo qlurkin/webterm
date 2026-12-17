@@ -1,0 +1,16 @@
+NAME
+tail - print the last lines
+
+SYNOPSIS
+tail [-n COUNT] [FILE]...
+
+DESCRIPTION
+Print the last 10 lines (or COUNT lines) of each file, or of the
+standard input.
+
+EXAMPLES
+tail -n 1 data/numbers.txt
+python fizzbuzz.py | tail -n 5
+
+SEE ALSO
+head(1), cat(1)
