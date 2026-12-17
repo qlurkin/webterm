@@ -1,0 +1,37 @@
+Tip: press Tab to complete the name of a command or a file.
+Press it twice to see all the possibilities.
+%
+Tip: the Up and Down arrows bring back the commands you typed before.
+"history" shows them all.
+%
+Tip: "cd" alone takes you home, "cd -" goes back to the previous directory.
+%
+Tip: ".." is the parent directory, "." is the current one.
+Try: cd ../..
+%
+Tip: Ctrl+C stops a running program, Ctrl+L clears the screen.
+%
+Tip: "ls -a" shows hidden files: the ones whose name starts with a dot.
+%
+Tip: "*" matches any text in file names: "ls *.py" lists the Python files.
+%
+Tip: "|" (a pipe) sends the output of one command to another:
+    fortune | cowsay
+%
+Tip: ">" saves the output of a command in a file, ">>" adds it at the end:
+    date > today.txt
+%
+Tip: "which ls" tells you where the program "ls" is.
+"help ls" explains how to use it.
+%
+Tip: "echo $PATH" shows the directories where the shell looks for commands.
+%
+Tip: in nano, Ctrl+S saves and Ctrl+X quits.
+%
+Tip: "chmod +x file" makes a file executable. Start a Python file with the line
+    #!/bin/python
+and you can run it like any other command: ./file
+%
+Tip: "colorscheme" lists the color schemes; "colorscheme dracula" picks one.
+%
+Tip: if you break everything, "/bin/factory-reset" puts everything back.

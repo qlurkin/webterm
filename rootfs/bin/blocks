@@ -1,0 +1,211 @@
+#!js
+// blocks - fit the falling pieces together; full lines disappear
+// usage: blocks
+// Keys: left/right move   up rotate   down drop faster   space drop at once
+//       p pause   q quit   r restart
+// Your best score is kept in ~/.scores
+//
+// How it works: the board is a grid of 10 x 20 cells (0 = empty, else a color).
+// A piece is a small square grid; rotating it turns that grid a quarter turn.
+// A move is allowed only if every square of the piece lands on an empty cell.
+
+const W = 10, H = 20;
+// The 7 shapes that can be made with 4 squares, and their colors (ANSI codes).
+const SHAPES = [
+  { color: 36, cells: ['....', '####', '....', '....'] },
+  { color: 33, cells: ['##', '##'] },
+  { color: 35, cells: ['.#.', '###', '...'] },
+  { color: 32, cells: ['.##', '##.', '...'] },
+  { color: 31, cells: ['##.', '.##', '...'] },
+  { color: 34, cells: ['#..', '###', '...'] },
+  { color: 37, cells: ['..#', '###', '...'] },
+];
+
+export default async function main(sys) {
+  if (!sys.tty.isatty(sys.stdout)) { sys.stderr.write('blocks: the output is not a terminal\n'); return 1; }
+  if (sys.tty.rows < H + 3 || sys.tty.cols < 44) {
+    sys.stderr.write(`blocks: the terminal is too small (it needs ${H + 3} rows and 44 columns)\n`);
+    return 1;
+  }
+
+  let board, piece, next, bag, score, lines, state, best = loadBest(sys, 'blocks');
+  const level = () => Math.floor(lines / 10) + 1;
+
+  // Pieces come in "bags" of the 7 shapes in random order: no shape is missing for long.
+  const draw = () => {
+    if (!bag.length) bag = [0, 1, 2, 3, 4, 5, 6].sort(() => Math.random() - 0.5);
+    const s = SHAPES[bag.pop()];
+    return { color: s.color, grid: s.cells.map((r) => [...r].map((c) => c === '#')), x: 0, y: 0 };
+  };
+
+  const spawn = () => {
+    piece = next;
+    next = draw();
+    piece.x = Math.floor((W - piece.grid.length) / 2);
+    piece.y = piece.grid[0].some(Boolean) ? 0 : -1;
+    if (collides(piece, 0, 0, piece.grid)) {
+      state = 'over';
+      if (score > best) { best = score; saveBest(sys, 'blocks', best); }
+    }
+  };
+
+  const reset = () => {
+    board = Array.from({ length: H }, () => new Array(W).fill(0));
+    bag = [];
+    score = 0; lines = 0; state = 'play';
+    next = draw();
+    spawn();
+  };
+
+  const collides = (p, dx, dy, grid) => grid.some((row, r) => row.some((on, c) => {
+    if (!on) return false;
+    const x = p.x + c + dx, y = p.y + r + dy;
+    return x < 0 || x >= W || y >= H || (y >= 0 && board[y][x]);
+  }));
+
+  // turn the grid a quarter turn clockwise: column c becomes row c, read from the bottom
+  const rotated = (grid) => grid.map((_, c) => grid.map((row) => row[c]).reverse());
+
+  const rotate = () => {
+    const g = rotated(piece.grid);
+    for (const dx of [0, -1, 1, -2, 2]) {          // next to a wall, try shifting a little
+      if (!collides(piece, dx, 0, g)) { piece.grid = g; piece.x += dx; return; }
+    }
+  };
+
+  const lock = () => {
+    piece.grid.forEach((row, r) => row.forEach((on, c) => {
+      if (on && piece.y + r >= 0) board[piece.y + r][piece.x + c] = piece.color;
+    }));
+    const kept = board.filter((row) => row.some((v) => !v));
+    const cleared = H - kept.length;
+    board = [...Array.from({ length: cleared }, () => new Array(W).fill(0)), ...kept];
+    score += [0, 100, 300, 500, 800][cleared] * level();
+    lines += cleared;
+    spawn();
+  };
+
+  const fall = () => {
+    if (!collides(piece, 0, 1, piece.grid)) { piece.y++; return true; }
+    lock();
+    return false;
+  };
+
+  const render = () => {
+    const left = Math.max(0, Math.floor((sys.tty.cols - 44) / 2));
+    const top = Math.max(0, Math.floor((sys.tty.rows - (H + 2)) / 2));
+    // where the piece would land (its "ghost")
+    let ghost = 0;
+    if (state !== 'over') while (!collides(piece, 0, ghost + 1, piece.grid)) ghost++;
+    const at = (x, y) => {
+      if (state !== 'over') {
+        const r = y - piece.y, c = x - piece.x;
+        if (piece.grid[r]?.[c]) return `\x1b[${piece.color}m██\x1b[0m`;
+        if (piece.grid[r - ghost]?.[c]) return `\x1b[2;${piece.color}m░░\x1b[0m`;
+      }
+      return board[y][x] ? `\x1b[${board[y][x]}m██\x1b[0m` : '\x1b[2m .\x1b[0m';
+    };
+    const side = [
+      '\x1b[1mBLOCKS\x1b[0m', '',
+      `score  ${score}`, `lines  ${lines}`, `level  ${level()}`, `best   ${best}`, '',
+      'next:', ...[0, 1, 2, 3].map((r) => (next.grid[r] ?? []).map((on) => (on ? `\x1b[${next.color}m██\x1b[0m` : '  ')).join('')),
+      '', '←→  move', '↑   rotate', '↓   faster', 'spc drop', 'p   pause', 'q   quit',
+    ];
+    let out = '';
+    for (let y = -1; y <= H; y++) {
+      let line;
+      if (y === -1) line = '┌' + '─'.repeat(W * 2) + '┐';
+      else if (y === H) line = '└' + '─'.repeat(W * 2) + '┘';
+      else line = '│' + Array.from({ length: W }, (_, x) => at(x, y)).join('') + '│';
+      out += `\x1b[${top + y + 2};${left + 1}H${line}   ${side[y + 1] ?? ''}\x1b[K`;
+    }
+    const msg = state === 'over' ? [' GAME OVER ', ` score: ${score} `, ' r: restart ', ' q: quit ']
+      : state === 'pause' ? [' PAUSED ', ' p: continue '] : null;
+    if (msg) msg.forEach((m, i) => {
+      out += `\x1b[${top + Math.floor(H / 2) + i};${left + 2 + Math.floor((W * 2 - m.length) / 2)}H\x1b[7m${m}\x1b[0m`;
+    });
+    sys.tty.write(out);
+  };
+
+  return play(sys, {
+    start: reset,
+    render,
+    interval: () => Math.max(80, 650 - (level() - 1) * 55),
+    tick() { if (state === 'play') fall(); },
+    key(k) {
+      if (k === 'q' || k === '\x1b' || k === '\x03') return 'quit';
+      if (k === 'p' && state !== 'over') { state = state === 'pause' ? 'play' : 'pause'; return; }
+      if (state === 'over') { if (k === 'r' || k === '\r') reset(); return; }
+      if (state !== 'play') return;
+      if (k === '\x1b[D' || k === 'a' || k === 'h') { if (!collides(piece, -1, 0, piece.grid)) piece.x--; }
+      else if (k === '\x1b[C' || k === 'd' || k === 'l') { if (!collides(piece, 1, 0, piece.grid)) piece.x++; }
+      else if (k === '\x1b[A' || k === 'w' || k === 'k') rotate();
+      else if (k === '\x1b[B' || k === 's' || k === 'j') { if (fall()) score += 1; }
+      else if (k === ' ') { let n = 0; while (fall()) n++; score += 2 * n; }
+    },
+  });
+}
+
+// ---------------------------------------------------------------- game loop
+// Full screen, keys in raw mode, `tick` called every `interval()` milliseconds.
+// With game.mouse, mouse clicks arrive as keys like "\x1b[<0;12;5M" (button;column;row).
+
+async function play(sys, game) {
+  let done;
+  const finished = new Promise((r) => { done = r; });
+  const release = sys.tty.raw((data) => {
+    for (const k of splitKeys(data)) {
+      if (game.key(k) === 'quit') { done(); return; }
+    }
+    game.render();
+  });
+  const offResize = sys.tty.onResize(() => { sys.tty.write('\x1b[2J'); game.render(); });
+  sys.tty.write('\x1b[?1049h\x1b[?25l\x1b[2J' + (game.mouse ? '\x1b[?1000h\x1b[?1006h' : ''));
+  game.start();
+  game.render();
+  let timer;
+  const loop = () => { game.tick(); game.render(); timer = setTimeout(loop, game.interval()); };
+  timer = setTimeout(loop, game.interval());
+  try {
+    await finished;
+  } finally {
+    clearTimeout(timer);
+    offResize();
+    release();
+    sys.tty.write((game.mouse ? '\x1b[?1006l\x1b[?1000l' : '') + '\x1b[0m\x1b[2J\x1b[?25h\x1b[?1049l');
+  }
+  return 0;
+}
+
+function splitKeys(data) {
+  const keys = [];
+  for (let i = 0; i < data.length;) {
+    if (data[i] === '\x1b' && (data[i + 1] === '[' || data[i + 1] === 'O')) {
+      let j = i + 2;
+      while (j < data.length && !/[@-~]/.test(data[j])) j++;
+      keys.push(data[i + 1] === 'O' ? '\x1b[' + data[j] : data.slice(i, j + 1));
+      i = j + 1;
+    } else { keys.push(data[i]); i++; }
+  }
+  return keys;
+}
+
+// ---------------------------------------------------------------- best scores
+// ~/.scores is a text file with one "game score" per line.
+
+function loadBest(sys, game) {
+  try {
+    const m = sys.fs.readFile(`${sys.env.HOME}/.scores`).match(new RegExp(`^${game}\\s+(\\d+)`, 'm'));
+    return m ? Number(m[1]) : 0;
+  } catch { return 0; }
+}
+
+function saveBest(sys, game, value) {
+  const path = `${sys.env.HOME}/.scores`;
+  let text = '';
+  try { text = sys.fs.readFile(path); } catch { /* new file */ }
+  const line = `${game} ${value}`;
+  const re = new RegExp(`^${game}\\s+.*$`, 'm');
+  text = re.test(text) ? text.replace(re, line) : text + (text && !text.endsWith('\n') ? '\n' : '') + line + '\n';
+  try { sys.fs.writeFile(path, text); } catch { /* ignore */ }
+}

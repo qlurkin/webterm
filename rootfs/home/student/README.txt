@@ -20,6 +20,7 @@ home directory, /home/student).
    head -n 3 poem.txt
    wc poem.txt       count its lines, words and characters
    grep sun poem.txt find the lines containing "sun"
+   img /usr/share/images/landscape.svg     show a picture
 
 3. Creating files
    mkdir projects    make a directory
@@ -27,6 +28,9 @@ home directory, /home/student).
    nano notes.txt    edit it (Ctrl+S saves, Ctrl+X quits)
    echo hello > greeting.txt     the output of echo goes into a file
    cp, mv, rm        copy, move/rename, remove
+   download notes.txt   save a file on your real computer (a folder: as a .zip)
+   To bring files from your real computer, drag them onto the terminal:
+   they are copied into the current directory.
 
 4. Programs are files too
    ls /bin           every command is a file in /bin

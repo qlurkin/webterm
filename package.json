@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "build": "node tools/build.mjs",
+    "var": "node tools/var-index.mjs",
     "start": "node serve.mjs"
   },
   "devDependencies": {

@@ -1,0 +1,83 @@
+#!js
+// img - show a picture in the terminal
+// usage: img [-w WIDTH] IMAGE...
+//   -w WIDTH  width in characters (default: the width of the terminal)
+// Formats: PNG, JPEG, GIF, WebP, BMP and SVG. Try: img /usr/share/images/mandelbrot.png
+//
+// How it works: a terminal can only show characters, but each character has
+// two colors: its own (foreground) and the one behind it (background).
+// The character ▀ fills the top half of its cell with the foreground color, and
+// leaves the bottom half in the background color. So one character can show two
+// pixels, one above the other, with the escape sequences
+//   ESC[38;2;R;G;Bm  (foreground color)   and   ESC[48;2;R;G;Bm  (background color)
+export default async function main(sys) {
+  const args = sys.argv.slice(1);
+  let width = null;
+  const files = [];
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '-w') {
+      width = Number(args[++i]);
+      if (!(width >= 1)) { sys.stderr.write('img: -w needs a number\n'); return 2; }
+    } else files.push(args[i]);
+  }
+  if (!files.length) { sys.stderr.write('usage: img [-w WIDTH] IMAGE...\n'); return 2; }
+
+  let status = 0;
+  for (const f of files) {
+    try {
+      if (sys.fs.isDir(f)) throw new Error('Is a directory');
+      const pixels = await decode(sys.fs.readBytes(f), width ?? sys.tty.cols);
+      if (files.length > 1) sys.stdout.write(`${f}:\n`);
+      sys.stdout.write(render(pixels));
+    } catch (e) {
+      sys.stderr.write(`img: ${f}: ${e.reason || e.message}\n`);
+      status = 1;
+    }
+  }
+  return status;
+}
+
+/** Decode the image with the browser and shrink it to at most `cols` pixels wide. */
+async function decode(bytes, cols) {
+  const head = new TextDecoder().decode(bytes.subarray(0, 512)).trimStart();
+  const type = /^(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*<svg/i.test(head) || /<svg[\s>]/i.test(head) ? 'image/svg+xml' : '';
+  const url = URL.createObjectURL(new Blob([bytes], type ? { type } : {}));
+  const image = new Image();
+  try {
+    image.src = url;
+    await image.decode();
+  } catch {
+    throw new Error('not an image, or a format the browser cannot read');
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+  const iw = image.naturalWidth || 300, ih = image.naturalHeight || 150;
+  const w = Math.max(1, Math.min(cols, iw));
+  let h = Math.max(1, Math.round((ih * w) / iw));
+  if (h % 2) h++;                                   // two pixels per character, top and bottom
+  const canvas = new OffscreenCanvas(w, h);
+  const ctx = canvas.getContext('2d');
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(image, 0, 0, w, h);
+  return { w, h, data: ctx.getImageData(0, 0, w, h).data };
+}
+
+function render({ w, h, data }) {
+  const px = (x, y) => {
+    const i = (y * w + x) * 4;
+    return data[i + 3] < 128 ? null : `${data[i]};${data[i + 1]};${data[i + 2]}`;  // null = transparent
+  };
+  let out = '';
+  for (let y = 0; y < h; y += 2) {
+    let line = '';
+    for (let x = 0; x < w; x++) {
+      const top = px(x, y), bottom = px(x, y + 1);
+      if (top && bottom) line += `\x1b[38;2;${top}m\x1b[48;2;${bottom}m▀`;
+      else if (top) line += `\x1b[49m\x1b[38;2;${top}m▀`;      // only the top half
+      else if (bottom) line += `\x1b[49m\x1b[38;2;${bottom}m▄`; // only the bottom half
+      else line += '\x1b[0m ';
+    }
+    out += line + '\x1b[0m\n';
+  }
+  return out;
+}

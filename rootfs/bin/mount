@@ -1,0 +1,17 @@
+#!js
+// mount - show where the files of each directory come from
+// usage: mount
+// On a computer, a disk, a USB stick or a network folder is "mounted" on a
+// directory: its files appear there, as if they were part of the same tree.
+// Here, everything is kept in your browser, except /var, whose files are
+// downloaded from the web server each time the page is opened.
+export default async function main(sys) {
+  const rows = [
+    ['/', "your browser's storage (saved between visits)", 'read-write'],
+    ...sys.system.mounts().map((m) => [m.path, m.description, m.readonly ? 'read-only' : 'read-write']),
+  ];
+  const w0 = Math.max(...rows.map((r) => r[0].length));
+  const w1 = Math.max(...rows.map((r) => r[1].length));
+  for (const [path, what, mode] of rows) sys.stdout.write(`${path.padEnd(w0)}  ${what.padEnd(w1)}  ${mode}\n`);
+  return 0;
+}

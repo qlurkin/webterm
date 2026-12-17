@@ -156,7 +156,7 @@ onmessage = async (e) => {
   let synced = true;
   try {
     FS.chdir('/'); // a directory in use cannot be removed
-    for (const root of ['/home', '/tmp']) { clearDir(FS, root); FS.mkdirTree(root); }
+    for (const root of ['/home', '/tmp', '/var']) { clearDir(FS, root); FS.mkdirTree(root); }
     for (const d of m.dirs) FS.mkdirTree(d);
     for (const [p, bytes] of m.files) {
       FS.mkdirTree(p.slice(0, p.lastIndexOf('/')) || '/');

@@ -1,0 +1,4 @@
+Pictures to look at with the img command:  img /usr/share/images/landscape.svg
+landscape.svg   a drawing described in text (SVG): try  cat landscape.svg
+mandelbrot.png  the Mandelbrot set, a famous fractal, computed by a short program
+You can also drag your own pictures onto the terminal and show them with img.

@@ -1,0 +1,43 @@
+#!js
+// fortune - print a random quote, joke or tip
+// usage: fortune [-f] [CATEGORY]...
+//   -f        list the categories
+//   CATEGORY  only pick from these: computers, science, jokes, tips...
+// Try: fortune | cowsay
+//
+// The quotes are text files in /usr/share/fortunes, separated by lines
+// containing only "%". Add your own file there, or in ~/.fortunes/.
+export default async function main(sys) {
+  const { opts, args } = sys.getopt(sys.argv.slice(1), 'f');
+  const dirs = [`${sys.env.HOME}/.fortunes`, '/usr/share/fortunes'];
+  const files = new Map(); // category -> path
+  for (const dir of [...dirs].reverse()) {
+    if (!sys.fs.isDir(dir)) continue;
+    for (const f of sys.fs.readdir(dir)) {
+      if (!f.startsWith('.') && sys.fs.isFile(`${dir}/${f}`)) files.set(f, `${dir}/${f}`);
+    }
+  }
+
+  if (opts.f) {
+    for (const [name, path] of [...files].sort()) {
+      sys.stdout.write(`${String(entries(sys.fs.readFile(path)).length).padStart(4)}  ${name}\n`);
+    }
+    return 0;
+  }
+
+  for (const a of args) {
+    if (!files.has(a)) {
+      sys.stderr.write(`fortune: no category '${a}' (fortune -f lists them)\n`);
+      return 1;
+    }
+  }
+  const pool = [];
+  for (const [name, path] of files) {
+    if (!args.length || args.includes(name)) pool.push(...entries(sys.fs.readFile(path)));
+  }
+  if (!pool.length) { sys.stderr.write('fortune: no fortunes found\n'); return 1; }
+  sys.stdout.write(pool[Math.floor(Math.random() * pool.length)] + '\n');
+  return 0;
+}
+
+const entries = (text) => text.split(/^%$/m).map((s) => s.replace(/^\n+|\s+$/g, '')).filter(Boolean);

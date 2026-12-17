@@ -1,0 +1,141 @@
+#!js
+// download - copy files from this simulated computer to your real computer
+// usage: download FILE                 the browser downloads FILE
+//        download DIRECTORY            downloads DIRECTORY.zip with everything inside
+//        download FILE... -o NAME.zip  downloads several files in one zip archive
+// The file goes to your browser's usual download folder.
+//
+// A .zip file is an "archive": several files packed into one. This program
+// builds it itself; read its code to see how the ZIP format works.
+export default async function main(sys) {
+  const args = sys.argv.slice(1);
+  let output = null;
+  const i = args.indexOf('-o');
+  if (i >= 0) {
+    output = args[i + 1];
+    if (!output) { sys.stderr.write('download: -o needs a file name\n'); return 2; }
+    args.splice(i, 2);
+  }
+  if (!args.length) { sys.stderr.write('usage: download FILE... [-o NAME.zip]\n'); return 2; }
+  for (const a of args) {
+    if (!sys.fs.exists(a)) { sys.stderr.write(`download: ${a}: No such file or directory\n`); return 1; }
+  }
+
+  // A single file: download it as it is.
+  if (args.length === 1 && sys.fs.isFile(args[0]) && !output) {
+    const bytes = sys.fs.readBytes(args[0]);
+    const name = sys.fs.resolve(args[0]).split('/').pop();
+    sys.system.download(name, bytes);
+    sys.stdout.write(`Downloading ${name} (${size(bytes.length)})\n`);
+    return 0;
+  }
+
+  // Otherwise: put everything in a zip archive.
+  const entries = []; // { path inside the zip, bytes, mtime }
+  for (const a of args) {
+    const abs = sys.fs.resolve(a);
+    const base = abs === '/' ? 'root' : abs.split('/').pop();
+    sys.fs.walk(abs, (p, node) => {
+      const rel = p === abs ? '' : p.slice(abs === '/' ? 1 : abs.length + 1);
+      const inside = rel ? `${base}/${rel}` : base;
+      if (node.type === 'dir') entries.push({ name: inside + '/', bytes: new Uint8Array(0), mtime: node.mtime });
+      else entries.push({ name: inside, bytes: sys.fs.readBytes(p), mtime: node.mtime });
+    });
+  }
+  let name = output ?? (args.length === 1 ? `${sys.fs.resolve(args[0]).split('/').pop() || 'root'}.zip` : 'files.zip');
+  if (!name.endsWith('.zip')) name += '.zip';
+  const zipped = zip(entries);
+  sys.system.download(name, zipped);
+  const files = entries.filter((e) => !e.name.endsWith('/')).length;
+  sys.stdout.write(`Downloading ${name}: ${files} file${files === 1 ? '' : 's'} (${size(zipped.length)})\n`);
+  return 0;
+}
+
+const size = (n) => (n < 1024 ? `${n} bytes` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`);
+
+// ---------------------------------------------------------------- ZIP format
+// A zip file is: for each file, a "local header" followed by its bytes; then a
+// "central directory" listing all the files again with where they start; then
+// an "end of central directory" record saying where the directory is.
+// Files are stored without compression (method 0) to keep this short.
+
+function zip(entries) {
+  const enc = new TextEncoder();
+  const parts = [];
+  const central = [];
+  let offset = 0;
+  for (const e of entries) {
+    const name = enc.encode(e.name);
+    const crc = crc32(e.bytes);
+    const [time, date] = dosDateTime(e.mtime);
+    const local = header(30 + name.length, (v) => {
+      v.u32(0x04034b50);           // signature "PK\3\4"
+      v.u16(20); v.u16(0x0800);    // version needed, flags (UTF-8 names)
+      v.u16(0);                    // method: stored
+      v.u16(time); v.u16(date);
+      v.u32(crc); v.u32(e.bytes.length); v.u32(e.bytes.length);
+      v.u16(name.length); v.u16(0);
+      v.bytes(name);
+    });
+    central.push(header(46 + name.length, (v) => {
+      v.u32(0x02014b50);           // signature "PK\1\2"
+      v.u16(20); v.u16(20); v.u16(0x0800); v.u16(0);
+      v.u16(time); v.u16(date);
+      v.u32(crc); v.u32(e.bytes.length); v.u32(e.bytes.length);
+      v.u16(name.length); v.u16(0); v.u16(0); v.u16(0); v.u16(0);
+      v.u32(e.name.endsWith('/') ? 0x10 : 0); // attributes: directory?
+      v.u32(offset);               // where the local header starts
+      v.bytes(name);
+    }));
+    parts.push(local, e.bytes);
+    offset += local.length + e.bytes.length;
+  }
+  const dirSize = central.reduce((n, c) => n + c.length, 0);
+  const end = header(22, (v) => {
+    v.u32(0x06054b50);             // signature "PK\5\6"
+    v.u16(0); v.u16(0);
+    v.u16(entries.length); v.u16(entries.length);
+    v.u32(dirSize); v.u32(offset);
+    v.u16(0);
+  });
+  const all = [...parts, ...central, end];
+  const out = new Uint8Array(all.reduce((n, p) => n + p.length, 0));
+  let pos = 0;
+  for (const p of all) { out.set(p, pos); pos += p.length; }
+  return out;
+}
+
+/** Make a little-endian binary record of `length` bytes. */
+function header(length, fill) {
+  const buf = new Uint8Array(length);
+  const view = new DataView(buf.buffer);
+  let pos = 0;
+  fill({
+    u16: (n) => { view.setUint16(pos, n, true); pos += 2; },
+    u32: (n) => { view.setUint32(pos, n >>> 0, true); pos += 4; },
+    bytes: (b) => { buf.set(b, pos); pos += b.length; },
+  });
+  return buf;
+}
+
+function dosDateTime(ms) {
+  const d = new Date(ms || Date.now());
+  const time = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1);
+  const date = ((Math.max(1980, d.getFullYear()) - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+  return [time, date];
+}
+
+let table = null;
+function crc32(bytes) {
+  if (!table) {
+    table = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      table[n] = c >>> 0;
+    }
+  }
+  let crc = 0xffffffff;
+  for (const b of bytes) crc = table[(crc ^ b) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}

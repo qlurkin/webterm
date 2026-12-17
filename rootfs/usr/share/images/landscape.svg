@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200" viewBox="0 0 320 200">
+  <!-- An SVG image is a text file: shapes described with coordinates.
+       Change a color or a number, save, and look at it again with: img landscape.svg -->
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1e3c72"/>
+      <stop offset="1" stop-color="#f5a35c"/>
+    </linearGradient>
+  </defs>
+  <rect width="320" height="200" fill="url(#sky)"/>
+  <circle cx="230" cy="120" r="34" fill="#ffd966"/>
+  <polygon points="0,200 0,130 60,80 120,140 170,95 230,150 280,110 320,140 320,200" fill="#3b2f5c"/>
+  <polygon points="0,200 0,165 80,135 160,170 240,140 320,170 320,200" fill="#22304a"/>
+  <rect y="185" width="320" height="15" fill="#162033"/>
+</svg>

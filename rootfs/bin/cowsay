@@ -1,0 +1,98 @@
+#!js
+// cowsay - a cow (or another animal) says something
+// usage: cowsay [-f ANIMAL] [-l] [-t] [-e EYES] [-T TONGUE] [-W WIDTH] [-n] [TEXT]...
+//   -f ANIMAL  another drawing (cowsay -l lists them), or the path of a .cow file
+//   -l         list the drawings
+//   -t         think instead of speaking
+//   -e EYES    the eyes (2 characters), e.g. -e ^^
+//   -T TONGUE  the tongue (2 characters), e.g. -T U
+//   -W WIDTH   wrap the text at WIDTH characters (default 40)
+//   -n         do not wrap the text
+//   moods: -b borg  -d dead  -g greedy  -p paranoid  -s stoned  -w wired  -y young
+// Without TEXT, the text is read from the standard input: fortune | cowsay
+// The drawings are files in /usr/share/cows.
+const MOODS = { b: '==', d: 'xx', g: '$$', p: '@@', s: '**', w: 'OO', y: '..' };
+const COWS = '/usr/share/cows';
+
+export default async function main(sys) {
+  // ---- options (some take a value)
+  const args = sys.argv.slice(1);
+  let cow = 'default', eyes = 'oo', tongue = '  ', width = 40, wrap = true, think = false, list = false;
+  const words = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    const value = () => {
+      if (i + 1 >= args.length) throw new Error(`option ${a} needs a value`);
+      return args[++i];
+    };
+    if (a === '-f') cow = value();
+    else if (a === '-e') eyes = (value() + '  ').slice(0, 2);
+    else if (a === '-T') tongue = (value() + '  ').slice(0, 2);
+    else if (a === '-W') width = Math.max(2, Number(value()) || 40);
+    else if (a === '-n') wrap = false;
+    else if (a === '-t') think = true;
+    else if (a === '-l') list = true;
+    else if (/^-[bdgpswy]$/.test(a)) {
+      eyes = MOODS[a[1]];
+      if (a === '-d' || a === '-s') tongue = 'U ';
+    } else if (a.startsWith('-') && a.length > 1 && !words.length) throw new Error(`unknown option ${a} (see: help cowsay)`);
+    else words.push(a);
+  }
+
+  if (list) {
+    const names = sys.fs.readdir(COWS).filter((f) => f.endsWith('.cow')).map((f) => f.slice(0, -4));
+    sys.stdout.write(`Drawings in ${COWS}:\n${names.join(' ')}\n`);
+    return 0;
+  }
+
+  // ---- the drawing
+  const path = cow.includes('/') ? cow : `${COWS}/${cow}.cow`;
+  if (!sys.fs.isFile(path)) {
+    sys.stderr.write(`cowsay: no drawing '${cow}' (cowsay -l lists them)\n`);
+    return 1;
+  }
+  const drawing = sys.fs.readFile(path)
+    .replace(/\$thoughts/g, think ? 'o' : '\\')
+    .replace(/\$eyes/g, eyes)
+    .replace(/\$tongue/g, tongue)
+    .replace(/\n+$/, '');
+
+  // ---- the text, in a bubble
+  let text = words.length ? words.join(' ') : await sys.stdin.readAll();
+  text = text.replace(/\t/g, '    ').replace(/\n+$/, '');
+  let lines = text.split('\n');
+  if (wrap) lines = lines.flatMap((l) => wrapLine(l, width));
+  sys.stdout.write(bubble(lines, think) + '\n' + drawing + '\n');
+  return 0;
+}
+
+/** Cut a line into pieces of at most `width` characters, between words if possible. */
+function wrapLine(line, width) {
+  const out = [];
+  let cur = '';
+  for (const word of line.trimEnd().split(/(?<=\s)(?=\S)/)) {
+    if ((cur + word).trimEnd().length <= width) { cur += word; continue; }
+    if (cur) out.push(cur.trimEnd());
+    cur = word;
+    while (cur.trimEnd().length > width) { out.push(cur.slice(0, width)); cur = cur.slice(width); }
+  }
+  out.push(cur.trimEnd());
+  return out;
+}
+
+function bubble(lines, think) {
+  const w = Math.max(...lines.map((l) => l.length));
+  const pad = (l) => l + ' '.repeat(w - l.length);
+  const out = [' ' + '_'.repeat(w + 2)];
+  if (lines.length === 1) {
+    out.push(think ? `( ${pad(lines[0])} )` : `< ${pad(lines[0])} >`);
+  } else {
+    lines.forEach((l, i) => {
+      let [left, right] = i === 0 ? ['/', '\\'] : i === lines.length - 1 ? ['\\', '/'] : ['|', '|'];
+      if (think) [left, right] = ['(', ')'];
+      out.push(`${left} ${pad(l)} ${right}`);
+    });
+  }
+  out.push(' ' + '-'.repeat(w + 2));
+  return out.join('\n');
+}

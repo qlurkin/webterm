@@ -15,7 +15,7 @@ export default async function main(sys) {
       if (next === null) { sys.stderr.write(`chmod: invalid mode: '${mode}'\n`); return 1; }
       sys.fs.chmod(f, next);
     } catch (e) {
-      if (e.code === 'EPERM') sys.stderr.write(`chmod: changing permissions of '${f}': ${e.reason}\n`);
+      if (e.code === 'EPERM' || e.code === 'EROFS') sys.stderr.write(`chmod: changing permissions of '${f}': ${e.reason}\n`);
       else sys.stderr.write(`chmod: cannot access '${f}': ${e.reason || e.message}\n`);
       status = 1;
     }

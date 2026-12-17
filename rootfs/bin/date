@@ -1,7 +1,45 @@
 #!js
 // date - print the current date and time
-// usage: date
+// usage: date [-u] [+FORMAT]
+//   -u       show the time in UTC (universal time) instead of local time
+//   +FORMAT  choose what to show, for example:  date +%H:%M   date "+%A %d %B %Y"
+// FORMAT codes:
+//   %Y year (2026)   %y year (26)     %m month (01-12)  %B month name  %b short name
+//   %d day (01-31)   %e day (1-31)    %A weekday name   %a short name  %j day of year
+//   %H hour (00-23)  %I hour (01-12)  %p AM/PM          %M minute      %S second
+//   %s seconds since 1 January 1970 (the "Unix time")
+//   %Z time zone     %F = %Y-%m-%d    %T = %H:%M:%S     %n newline     %% a % sign
+const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July',
+  'August', 'September', 'October', 'November', 'December'];
+
 export default async function main(sys) {
-  sys.stdout.write(new Date().toString().replace(/ \(.*\)$/, '') + '\n');
+  let utc = false, format = '%a %b %e %H:%M:%S %Z %Y';
+  for (const a of sys.argv.slice(1)) {
+    if (a === '-u') utc = true;
+    else if (a.startsWith('+')) format = a.slice(1);
+    else { sys.stderr.write(`date: invalid argument '${a}' (see: help date)\n`); return 1; }
+  }
+  sys.stdout.write(strftime(new Date(), format, utc) + '\n');
   return 0;
+}
+
+function strftime(d, format, utc) {
+  const get = (what) => (utc ? d[`getUTC${what}`]() : d[`get${what}`]());
+  const two = (n) => String(n).padStart(2, '0');
+  const year = get('FullYear'), month = get('Month'), day = get('Date'), wday = get('Day');
+  const h = get('Hours');
+  const start = utc ? Date.UTC(year, 0, 1) : new Date(year, 0, 1).getTime();
+  const zone = utc ? 'UTC'
+    : new Intl.DateTimeFormat('en', { timeZoneName: 'short' }).formatToParts(d).find((p) => p.type === 'timeZoneName')?.value ?? '';
+  const codes = {
+    Y: year, y: two(year % 100), m: two(month + 1), B: MONTHS[month], b: MONTHS[month].slice(0, 3),
+    d: two(day), e: String(day).padStart(2), A: DAYS[wday], a: DAYS[wday].slice(0, 3),
+    j: String(Math.floor((d.getTime() - start) / 86400000) + 1).padStart(3, '0'),
+    H: two(h), I: two(h % 12 || 12), p: h < 12 ? 'AM' : 'PM', M: two(get('Minutes')), S: two(get('Seconds')),
+    s: Math.floor(d.getTime() / 1000), Z: zone, n: '\n', t: '\t', '%': '%',
+  };
+  codes.F = `${codes.Y}-${codes.m}-${codes.d}`;
+  codes.T = `${codes.H}:${codes.M}:${codes.S}`;
+  return format.replace(/%(.)/g, (m, c) => (codes[c] !== undefined ? String(codes[c]) : m));
 }

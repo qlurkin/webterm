@@ -1,0 +1,7 @@
+Each .cow file is a drawing used by the cowsay command (cowsay -f NAME).
+In a drawing:
+  $thoughts  is replaced by the line going to the speech bubble (\ or o)
+  $eyes      is replaced by the eyes (oo, or what -e or a mode gives)
+  $tongue    is replaced by the tongue (usually two spaces, -T to change it)
+Make your own: copy one into your home directory, change it, and use
+  cowsay -f ./my.cow Hello
