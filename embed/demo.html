@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>WebTerm embedded in a page</title>
+  <style>
+    body { font: 16px system-ui, sans-serif; max-width: 900px; margin: 2em auto; padding: 0 1em; }
+    #term { height: 380px; border-radius: 8px; }
+    li.done { color: #2e7d32; }
+    li.done::marker { content: '✅ '; }
+    li::marker { content: '⬜ '; }
+  </style>
+  <script>
+    // Python and C need a cross-origin isolated page (see the README).
+    if (!window.crossOriginIsolated && window.isSecureContext && 'serviceWorker' in navigator) {
+      navigator.serviceWorker.register('../coi-sw.js').then(() => {
+        if (sessionStorage.getItem('coi-reload')) return; // avoid reload loops
+        const reload = () => { sessionStorage.setItem('coi-reload', '1'); location.reload(); };
+        if (navigator.serviceWorker.controller) reload();
+        else navigator.serviceWorker.addEventListener('controllerchange', reload);
+      });
+    } else sessionStorage.removeItem('coi-reload');
+  </script>
+</head>
+<body>
+  <h1>Exercise: your first files</h1>
+  <ol id="steps">
+    <li data-check="mkdir">Create a folder <code>projects</code> in your home directory</li>
+    <li data-check="cd">Go into it with <code>cd</code></li>
+    <li data-check="hello">Write <code>hello.py</code> there, which prints <code>Hello</code></li>
+    <li data-check="run">Run it with <code>python hello.py</code></li>
+  </ol>
+  <p><button id="try">Type <code>ls -l</code> for me</button> <button id="reset">Start again</button></p>
+  <div id="term"></div>
+
+  <script type="module">
+    import { createWebTerm } from '../src/webterm.js';
+
+    const wt = await createWebTerm(document.getElementById('term'), {
+      storageKey: 'demo',
+      files: { '~/EXERCISE.txt': 'Follow the steps above the terminal.\n' },
+    });
+
+    let hello = false; // checked by running the student's program out of sight
+    let ran = false;   // the student ran python hello.py (and it worked)
+    wt.on('exec', (e) => { if (!e.hidden && /^python3?$/.test(e.argv[0]) && e.argv[1] === 'hello.py' && e.status === 0) ran = true; });
+    const checks = {
+      mkdir: () => wt.fs.isDir('~/projects'),
+      cd: () => wt.cwd === wt.home + '/projects',
+      hello: () => hello,
+      run: () => ran,
+    };
+    function update() {
+      for (const li of document.querySelectorAll('#steps li')) li.classList.toggle('done', !!checks[li.dataset.check]());
+    }
+    async function testHello() {
+      if (!wt.fs.isFile('~/projects/hello.py')) { hello = false; return; }
+      const r = await wt.exec('python hello.py', { cwd: '~/projects' });
+      hello = r.status === 0 && r.stdout.trim() === 'Hello';
+      update();
+    }
+    wt.on('change', update);
+    wt.on('command', () => { update(); testHello(); });
+    update();
+    testHello();
+    document.getElementById('try').onclick = () => { wt.run('ls -l'); wt.focus(); };
+    document.getElementById('reset').onclick = () => { wt.reset(); hello = ran = false; update(); };
+    window.wt = wt; // to play with from the console
+  </script>
+</body>
+</html>

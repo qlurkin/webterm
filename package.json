@@ -7,7 +7,8 @@
   "scripts": {
     "build": "node tools/build.mjs",
     "var": "node tools/var-index.mjs",
-    "start": "node serve.mjs"
+    "start": "node serve.mjs",
+    "export": "node tools/export.mjs"
   },
   "devDependencies": {
     "wabt": "^1.0.39"
