@@ -16,12 +16,52 @@ This is the real Python (CPython), compiled to WebAssembly by the
 Pyodide project. It is loaded the first time, which takes a few
 seconds.
 
-Programs can read and write files in /home and /tmp, and read /var.
+Programs see the files of this computer, with the same rules as the
+shell: writing in /var (read-only) or changing a protected file
+raises an OSError.
 input() reads from the keyboard; Ctrl+C stops a running program.
 
 OPTIONS
 -c CODE   Run CODE instead of a file.
 -V        Print the version.
+
+PACKAGES
+Many scientific packages can be imported: numpy, scipy, sympy,
+matplotlib, pandas... They are downloaded from the web the first time
+a program imports them (a few seconds, then they stay until the page
+is reloaded). Python looks for them in the program and in its own
+modules next to it before running it; in the interactive
+interpreter, at each import line.
+
+PLOTS
+plt.show() opens each matplotlib figure in a window over the
+terminal; the program goes on at once. Move a window by its title
+bar, resize it by its bottom-right corner, close it with x. Showing
+figure 1 again, or running the program again, updates its window.
+To keep a figure, save it in a file: plt.savefig("plot.png").
+
+TURTLE
+import turtle draws in a window: forward, left, circle, color,
+begin_fill / end_fill, write, dot, stamp, speed, tracer, Screen,
+Turtle... Each move is animated at the turtle's speed (speed(0): no
+animation). done() and exitonclick() end the drawing; closing the
+window stops the program. Not available: keyboard and mouse events
+(onkey, onclick), undo and background pictures; ontimer works inside
+done(). textinput() and numinput() ask in the terminal.
+
+LIBRARIES
+/usr/lib/python3 holds Python libraries of this computer, which every
+program can import. It contains stge, a simple terminal game engine:
+its examples are in /usr/share/doc/stge (cp them, then run them).
+A file of your own next to your program can be imported too:
+import mymodule finds mymodule.py.
+
+GAMES
+Programs can read the keyboard key by key (raw mode), with the
+webterm module: webterm.raw_mode(True), webterm.read_keys() returns
+the keys pressed since the last call ('\x1b[A' is the Up arrow),
+webterm.raw_mode(False). Ctrl+C still stops the program.
+shutil.get_terminal_size() gives the size of the terminal.
 
 SCRIPTS
 A file starting with the line #!/bin/python can be run like a
@@ -31,6 +71,9 @@ EXAMPLES
 python hello.py
 python wordcount.py data/poem.txt
 python -c "print(2**100)"
+python -c "import numpy; print(numpy.arange(10).sum())"
+python spiral.py
+cp /usr/share/doc/stge/tetris.py . && python tetris.py
 
 SEE ALSO
 nano(1), chmod(1), sh(1)

@@ -27,4 +27,4 @@ nano hello.py
 nano -l ~/.config/webterm.toml
 
 SEE ALSO
-cat(1), python(1), webterm.toml(5)
+vim(1) (a more powerful editor, for those who know Vim), cat(1), python(1), webterm.toml(5)

@@ -57,6 +57,10 @@ home directory, /home/student).
    python greet.py   a program that asks a question
    python            the interactive interpreter (Ctrl+D to quit)
    nano hello.py     change the program, then run it again!
+   import numpy, scipy, sympy, matplotlib... work too (downloaded the first
+   time): matplotlib's plt.show() opens the figure in a window
+   python spiral.py  turtle graphics: a turtle draws in a window
+   ls /usr/share/doc/stge   a game engine for the terminal, with a game
 
 7. C and WebAssembly
    cc hello.c -o hello   compile a C program...

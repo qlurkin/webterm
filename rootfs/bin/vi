@@ -1,0 +1,6 @@
+#!js
+// vi - the same editor as vim (vi was its ancestor, in 1976)
+// usage: vi [FILE]...
+export default async function main(sys) {
+  return sys.exec(['vim', ...sys.argv.slice(1)]);
+}

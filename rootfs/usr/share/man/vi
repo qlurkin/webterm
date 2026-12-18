@@ -1,0 +1,12 @@
+NAME
+vi - the same editor as vim
+
+SYNOPSIS
+vi [FILE]...
+
+DESCRIPTION
+vi was written in 1976 for Unix. vim (Vi IMproved) is its best-known
+descendant; here, vi starts vim.
+
+SEE ALSO
+vim(1)

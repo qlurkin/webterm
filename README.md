@@ -2,7 +2,7 @@
 
 A web page that behaves like a small Unix computer: a terminal, a shell, a file
 system, and programs stored as files in `/bin`. Students can navigate with
-`cd`/`ls`/`pwd`, read files with `cat`, edit them with `nano`, run Python
+`cd`/`ls`/`pwd`, read files with `cat`, edit them with `nano` or `vim`, run Python
 programs, and see that every command, even `ls`, is just an executable file
 found through the `PATH` variable.
 
@@ -54,7 +54,7 @@ can `open()` them, but any change gives `Read-only file system`.
 | Files | `cat less head tail xxd img touch mkdir rmdir cp mv rm chmod download mount umount basename dirname` |
 | Text | `wc grep sort uniq cut tr tee seq diff printf` |
 | Environment | `env export unset read which` (`PATH`, `HOME`, `PWD`, `OLDPWD`…) |
-| Programs | `python`, `nano`, `sh`, `cc` (C compiler), `wat2wasm` / `wasm2wat`, `hello` and `upper` (WebAssembly) |
+| Programs | `python`, `nano`, `vim` (`vi`), `sh`, `cc` (C compiler), `wat2wasm` / `wasm2wat`, `hello` and `upper` (WebAssembly) |
 | Misc | `man help echo test [ true false clear history date whoami chuser colorscheme resetfs factory-reset` |
 
 Files move between the real computer and the simulated one: `download FILE` (a folder
@@ -193,9 +193,67 @@ wakes it with the line typed. `SharedArrayBuffer` needs cross-origin isolation
 
 **Python is itself WebAssembly**: `/bin/python` is a short launcher for
 CPython compiled to WebAssembly ([Pyodide](https://pyodide.org)), loaded from
-the jsDelivr CDN on first use (about 10 MB, a few seconds, then cached). Before
-each run, `/home` and `/tmp` are copied into Python's own file system, and changes
-are copied back afterwards, so `open()` works on the student's files.
+the jsDelivr CDN on first use (about 10 MB, a few seconds, then cached). Python
+works directly on the simulated file system: the worker mounts `WEBTERM_FS`, a small
+Emscripten file system written in JavaScript (`src/workers/python-worker.js`), on
+`/bin`, `/etc`, `/home`, `/mnt`, `/tmp`, `/usr` and `/var`. It sends each operation
+(open, stat, listdir, rename, unlink...) to the page as a system call, as WASI programs
+do. Nothing is copied in advance, so a big mounted folder costs nothing. A file is
+fetched when it is opened and written back when it is closed, and the page enforces
+its rules (read-only `/var`, protected files). `/dev` and `/lib` stay Pyodide's own
+(its devices and standard library), and moving a file between two of those
+directories gives `Cross-device link`, as between two disks on Linux (`shutil.move`
+copies instead). It relies on Emscripten's internal file system interface, so
+check Python after upgrading Pyodide.
+
+**Packages** (numpy, scipy, sympy, matplotlib, pandas… all of
+[Pyodide's packages](https://pyodide.org/en/stable/usage/packages-in-pyodide.html))
+are downloaded from the CDN the first time they are imported: numpy is about 3 MB,
+scipy 14 MB more. `import` cannot wait for a download, so the worker finds the imports
+of a program before running it, including those of the user's own modules next to it,
+and those of each line typed in the interactive interpreter. An import hidden from
+that scan (e.g. `importlib.import_module(name)`) fails unless the package was loaded
+earlier.
+
+**Windows.** `src/wm.js` is a small window system over the terminal: windows with a
+title bar (to move them), a resize corner and a close button, in the colors of the
+color scheme; the keyboard stays with the terminal. matplotlib's `plt.show()` opens
+each figure in one (`src/workers/webterm_mpl.py` renders it as a PNG in the worker
+and sends it to the page). Commands in `/bin` can open windows too, with `sys.gui`:
+`sys.gui.open({ title, width, height })` returns a window whose `body` is an HTML
+element to draw in (e.g. a `<canvas>`), and `sys.gui.showImage({ title, src, width, height })`
+shows an image.
+
+**Turtle.** Pyodide has no tkinter, so it has no `turtle` either: `src/workers/turtle.py`
+is a replacement with the same functions and classes (forward, circle, color, fills,
+write, stamps, shapes, speed, tracer, Screen, Turtle, several turtles...), with the
+animation timing of CPython's turtle. It computes the geometry and sends drawing
+commands to `src/turtle.js`, which draws them in a window with a `<canvas>`. A
+command that takes time on the screen waits until it is drawn (through the system
+call channel), so `print` and the drawing stay in step and Ctrl+C stops both.
+Missing: keyboard and mouse events, undo, `bgpic`, `setworldcoordinates`.
+
+**vim.** `/bin/vim` (`vi` starts it) is a Vim clone written for WebTerm, in one JavaScript
+program. It has the modes (normal, insert, replace, visual by characters or lines, the command
+line), counts, operators with motions and text objects, registers (`"+` is the clipboard of the
+computer), undo/redo, `.`, macros, marks, the jump list, keyword completion, and the main `:`
+commands with ranges: `:s` (Vim regular expressions, translated to JavaScript ones), `:g`, `:normal`,
+`:sort`, `:m`, `:t`, `:!cmd` and filters, `:r !cmd`, several files (`:n`), mappings, `:set` and
+`~/.vimrc` (vim script there is skipped). The syntax highlighting (Python, C, JavaScript/JSON, shell,
+WAT, TOML, Markdown, vim script) uses the 16 ANSI colors, so it follows the color scheme; Python
+files get Vim's PEP 8 settings. Not there: windows, tabs, block visual mode, folds, vim script.
+`:help` inside vim lists everything.
+
+**Terminal programs and games.** Python's `termios` and threads do not exist in the
+browser, so the `webterm` module gives the raw keyboard instead: `raw_mode(True)`,
+`read_keys()` (what was typed since the last call, escape sequences included) and
+`raw_mode(False)`; raw mode ends with the program anyway, and Ctrl+C still interrupts
+it. `os.get_terminal_size()` asks the page, and at the end of each run the functions
+registered with `atexit` run and a custom `sys.excepthook` is honoured, as on a real
+exit. `/usr/lib/python3` is on `sys.path`: it holds
+[stge](https://github.com/qlurkin/stge), a simple terminal game engine, in a version
+that also runs here (it detects `sys.platform == "emscripten"`), with its examples in
+`/usr/share/doc/stge`.
 
 **Adding compiled programs.** Any WASI program can be dropped into `rootfs/bin/`
 as a binary file (no extension):

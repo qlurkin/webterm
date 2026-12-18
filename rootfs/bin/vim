@@ -1,0 +1,3778 @@
+#!js
+// vim - a text editor in the style of Vim (Vi IMproved), with syntax highlighting
+// usage: vim [+N] [FILE]...        (vi is the same program)
+// Vim has modes: normal (move around, operators like d, c, y), insert (type
+// text), visual (select text) and the command line (:w, :q, :s/old/new/g...).
+// Inside vim, :help lists what this version understands. ~/.vimrc is read at start.
+
+const ESC = '\x1b', CR = '\r', BS = '\x7f';
+const PASTE = '';   // a key that carries pasted text: PASTE + the text
+const END = '';     // the end of the keys given to :normal
+const ctrl = (c) => String.fromCharCode(c.toUpperCase().charCodeAt(0) - 64);
+const isNamed = (k) => k.length > 1 && (k[0] === '<' || k[0] === PASTE);
+const printable = (k) => !isNamed(k) && k.codePointAt(0) >= 32 && k !== BS && k !== END;
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const isWordChar = (c) => /[\p{L}\p{N}_]/u.test(c);
+
+class VimError extends Error {}
+
+export default async function main(sys) {
+  if (!sys.tty.isatty(sys.stdout)) {
+    sys.stderr.write('vim: the output is not a terminal\n');
+    return 1;
+  }
+  return new Vim(sys).run(sys.argv.slice(1));
+}
+
+// ---------------------------------------------------------------- options
+
+// name: [short name, default value]
+const OPTIONS = {
+  autoindent: ['ai', true], clipboard: ['cb', ''], expandtab: ['et', false], filetype: ['ft', ''],
+  hlsearch: ['hls', false], ignorecase: ['ic', false], incsearch: ['is', true], list: ['list', false],
+  mouse: ['mouse', ''], number: ['nu', false], relativenumber: ['rnu', false], ruler: ['ru', true],
+  scrolloff: ['so', 5], shiftwidth: ['sw', 8], showcmd: ['sc', true], showmode: ['smd', true],
+  smartcase: ['scs', false], softtabstop: ['sts', 0], syntax: ['syn', 'on'], tabstop: ['ts', 8],
+  timeoutlen: ['tm', 1000], wrap: ['wrap', true], wrapscan: ['ws', true],
+};
+// options that belong to a buffer (a Python file gets its own shiftwidth...)
+const LOCAL = new Set(['autoindent', 'expandtab', 'filetype', 'shiftwidth', 'softtabstop', 'tabstop']);
+// options of the real Vim that mean nothing here: accepted and ignored (for ~/.vimrc)
+const IGNORED = new Set(('compatible cp encoding enc fileencoding fenc fileencodings fencs backspace bs ' +
+  'laststatus ls belloff bo visualbell vb errorbells eb termguicolors tgc background bg history hi ' +
+  'undolevels ul hidden hid wildmenu wmnu wildmode wim splitright spr splitbelow sb updatetime ut ' +
+  'signcolumn scl cursorline cul cursorcolumn cuc colorcolumn cc ttyfast tf lazyredraw lz swapfile swf ' +
+  'backup bk writebackup wb undofile udf autoread ar showmatch sm matchtime mat smartindent si cindent ' +
+  'cin smarttab sta shiftround sr foldmethod fdm foldenable fen foldlevel fdl linebreak lbr spell ' +
+  'modeline ml title shortmess shm wildignore wig magic fileformat ff fileformats ffs ttimeout ' +
+  'ttimeoutlen ttm termencoding tenc showtabline stal cmdheight ch display dy listchars lcs ' +
+  'textwidth tw formatoptions fo complete cpt completeopt cot numberwidth nuw belloff guifont gfn ' +
+  'statusline stl undodir udir backupdir bdir directory dir viminfo vi whichwrap ww virtualedit ve ' +
+  'sidescroll ss sidescrolloff siso showbreak sbr breakindent bri nrformats nf joinspaces js').split(' '));
+
+// the : commands, and the shortest abbreviation of each (the first match wins)
+const EXCMDS = [
+  ['write', 1], ['wq', 2], ['wnext', 2], ['wall', 2], ['wqall', 3], ['xit', 1], ['xall', 2], ['exit', 3],
+  ['quit', 1], ['qall', 2], ['quitall', 5], ['edit', 1], ['enew', 3], ['echo', 2], ['saveas', 3],
+  ['read', 1], ['redo', 3], ['registers', 3], ['retab', 3], ['runtime', 2], ['update', 2],
+  ['undo', 1], ['unmap', 3], ['substitute', 1], ['set', 2], ['setlocal', 4], ['setglobal', 4],
+  ['syntax', 2], ['sort', 3], ['source', 2], ['split', 2], ['scriptencoding', 7], ['global', 1],
+  ['vglobal', 1], ['vsplit', 2], ['vnew', 3], ['vmap', 2], ['vnoremap', 2], ['vunmap', 2],
+  ['delete', 1], ['display', 2], ['yank', 1], ['put', 2], ['pwd', 2], ['print', 1], ['previous', 4],
+  ['packadd', 2], ['move', 1], ['mark', 2], ['marks', 5], ['map', 3], ['mapclear', 4], ['copy', 2],
+  ['cmap', 2], ['cnoremap', 3], ['colorscheme', 4], ['call', 3], ['command', 3], ['t', 1],
+  ['tabnew', 4], ['tabedit', 4], ['terminal', 3], ['join', 1], ['jumps', 2], ['normal', 4],
+  ['nohlsearch', 3], ['next', 1], ['nmap', 2], ['nnoremap', 2], ['noremap', 2], ['new', 3],
+  ['nunmap', 3], ['Next', 1], ['args', 2], ['autocmd', 2], ['augroup', 3], ['file', 1],
+  ['filetype', 5], ['help', 1], ['highlight', 2], ['imap', 2], ['inoremap', 3], ['iunmap', 3],
+  ['if', 2], ['endif', 2], ['else', 2], ['elseif', 5], ['endfunction', 4], ['function', 2],
+  ['k', 1], ['let', 3], ['omap', 2], ['onoremap', 3], ['xmap', 2], ['xnoremap', 2], ['Plug', 4],
+];
+// vim script that a ~/.vimrc may contain: skipped without a word when sourcing
+const SCRIPT = new Set(['call', 'command', 'autocmd', 'augroup', 'if', 'endif', 'else', 'elseif',
+  'function', 'endfunction', 'packadd', 'runtime', 'scriptencoding', 'Plug', 'highlight', 'retab']);
+const NOT_HERE = new Set(['split', 'vsplit', 'new', 'vnew', 'tabnew', 'tabedit', 'terminal', 'jumps']);
+
+function lookupCmd(name) {
+  for (const [full, min] of EXCMDS) if (name.length >= min && full.startsWith(name)) return full;
+  return null;
+}
+
+// ---------------------------------------------------------------- keys
+
+// an escape sequence sent by the terminal -> the name of the key
+function keyOfSeq(seq) {
+  const m = /^\x1b[[O](<?)([\d;]*)(.)$/.exec(seq);
+  if (!m) return null;
+  const [, lt, params, fin] = m;
+  if (lt) {
+    const [b, x, y] = params.split(';').map(Number);
+    return `<M:${b}:${x}:${y}:${fin === 'M' ? 1 : 0}>`;
+  }
+  const names = { A: '<Up>', B: '<Down>', C: '<Right>', D: '<Left>', H: '<Home>', F: '<End>', Z: '<S-Tab>', P: '<F1>' };
+  if (fin in names) return names[fin];
+  if (fin === '~') {
+    return { 1: '<Home>', 7: '<Home>', 4: '<End>', 8: '<End>', 2: '<Insert>', 3: '<Del>', 5: '<PageUp>', 6: '<PageDown>', 11: '<F1>' }[params.split(';')[0]] ?? null;
+  }
+  return null;
+}
+
+// "<C-w>j" or "<leader>w" (the notation of mappings) -> the keys
+function parseKeys(s, leader) {
+  const named = {
+    esc: ESC, cr: CR, enter: CR, return: CR, nl: '\n', tab: '\t', bs: BS, backspace: BS, space: ' ',
+    lt: '<', bar: '|', bslash: '\\', del: '<Del>', up: '<Up>', down: '<Down>', left: '<Left>',
+    right: '<Right>', home: '<Home>', end: '<End>', pageup: '<PageUp>', pagedown: '<PageDown>',
+    insert: '<Insert>', 's-tab': '<S-Tab>', f1: '<F1>', nop: '',
+  };
+  const out = [];
+  for (let i = 0; i < s.length;) {
+    if (s[i] === '<') {
+      const m = /^<([^<>\s]+)>/.exec(s.slice(i));
+      if (m) {
+        const l = m[1].toLowerCase();
+        let keys = null;
+        if (l === 'leader') keys = [...leader];
+        else if (l in named) keys = named[l] ? [named[l]] : [];
+        else if (/^c-.$/.test(l)) keys = [ctrl(l[2])];
+        if (keys) { out.push(...keys); i += m[0].length; continue; }
+      }
+    }
+    const ch = String.fromCodePoint(s.codePointAt(i));
+    out.push(ch);
+    i += ch.length;
+  }
+  return out;
+}
+
+const keysText = (keys) => keys.join('');
+const textKeys = (text) => [...text].map((c) => (c === '\n' ? CR : c));
+const showCtrl = (s) => s.replace(/[\x00-\x1f\x7f]/g, (c) => (c === '\x7f' ? '^?' : '^' + String.fromCharCode(c.charCodeAt(0) + 64)));
+
+// ---------------------------------------------------------------- patterns
+
+const POSIX = {
+  alpha: 'A-Za-z', digit: '0-9', alnum: '0-9A-Za-z', lower: 'a-z', upper: 'A-Z', space: ' \\t\\n\\r\\f\\v',
+  blank: ' \\t', punct: '!-\\/:-@\\[-`{-~', xdigit: '0-9A-Fa-f', cntrl: '\\x00-\\x1f\\x7f', print: ' -~', graph: '!-~',
+};
+
+/** A Vim regular expression -> a JavaScript RegExp (with the g flag). */
+function vimRegex(pat, { ignorecase = false, smartcase = false, lastRep = '' } = {}) {
+  const PLAIN = { v: '()|+?={@%<>^$.*[~', m: '^$.*[~', M: '^$', V: '' }; // special without a backslash
+  const OPS = '()|+?={@%<>^$.*[~';
+  const CLASSES = {
+    s: '\\s', S: '\\S', d: '\\d', D: '\\D', w: '\\w', W: '\\W', a: '[A-Za-z]', A: '[^A-Za-z]', l: '[a-z]',
+    L: '[^a-z]', u: '[A-Z]', U: '[^A-Z]', x: '[0-9A-Fa-f]', X: '[^0-9A-Fa-f]', o: '[0-7]', O: '[^0-7]',
+    h: '[A-Za-z_]', H: '[^A-Za-z_]', n: '\\n', t: '\\t', e: '\\x1b', r: '\\r',
+  };
+  const lit = (ch) => ch.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
+  let magic = 'm', icase = null, out = '', zs = -1, ze = -1, atStart = true;
+  for (let i = 0; i < pat.length; i++) {
+    let ch = pat[i], esc = false;
+    if (ch === '\\') {
+      ch = pat[++i];
+      if (ch === undefined) { out += '\\\\'; break; }
+      esc = true;
+      if ('vmMV'.includes(ch)) { magic = ch; continue; }
+      if (ch === 'c') { icase = true; continue; }
+      if (ch === 'C') { icase = false; continue; }
+      if (ch === 'z' && (pat[i + 1] === 's' || pat[i + 1] === 'e')) {
+        if (pat[++i] === 's') zs = out.length; else ze = out.length;
+        continue;
+      }
+      if (/[1-9]/.test(ch)) { out += '\\' + ch; atStart = false; continue; }
+      if (!OPS.includes(ch)) { out += CLASSES[ch] ?? lit(ch); atStart = false; continue; }
+    }
+    const op = OPS.includes(ch) && (PLAIN[magic].includes(ch) !== esc);
+    if (!op) { out += lit(ch); atStart = false; continue; }
+    const wasStart = atStart;
+    atStart = false;
+    switch (ch) {
+      case '(': out += '('; atStart = true; break;
+      case ')': out += ')'; break;
+      case '|': out += '|'; atStart = true; break;
+      case '+': out += '+'; break;
+      case '?': case '=': out += '?'; break;
+      case '*': out += wasStart ? '\\*' : '*'; break;
+      case '.': out += '.'; break;
+      case '~': out += lit(lastRep); break;
+      case '<': out += '(?<![\\w])(?=[\\w])'; break;
+      case '>': out += '(?<=[\\w])(?![\\w])'; break;
+      case '@': out += '@'; break;
+      case '^': out += wasStart ? '^' : '\\^'; atStart = wasStart; break;
+      case '$': {
+        const rest = pat.slice(i + 1);
+        const atEnd = rest === '' || (magic === 'v' ? /^[|)]/.test(rest) : /^\\[|)]/.test(rest));
+        out += atEnd ? '$' : '\\$';
+        break;
+      }
+      case '{': {
+        const close = pat.indexOf('}', i + 1);
+        if (close < 0) { out += '\\{'; break; }
+        let body = pat.slice(i + 1, close);
+        i = close;
+        if (body.endsWith('\\')) body = body.slice(0, -1);
+        const lazy = body.startsWith('-');
+        if (lazy) body = body.slice(1);
+        let q;
+        if (body === '') q = '*';
+        else if (/^\d+$/.test(body)) q = `{${body}}`;
+        else { const [a, z] = body.split(','); q = `{${a || 0},${z ?? ''}}`; }
+        out += q + (lazy ? '?' : '');
+        break;
+      }
+      case '%': {
+        // \%( is a group that does not capture
+        if (magic === 'v' ? pat[i + 1] === '(' : pat[i + 1] === '\\' && pat[i + 2] === '(') {
+          out += '(?:';
+          i += magic === 'v' ? 1 : 2;
+          atStart = true;
+        } else out += '%';
+        break;
+      }
+      case '[': {
+        let j = i + 1, body = '', ok = false;
+        if (pat[j] === '^') { body += '^'; j++; }
+        if (pat[j] === ']') { body += '\\]'; j++; }
+        for (; j < pat.length; j++) {
+          const c = pat[j];
+          if (c === ']') { ok = true; break; }
+          if (c === '\\' && j + 1 < pat.length) {
+            const d = pat[++j];
+            body += { e: '\\x1b', t: '\\t', n: '\\n', r: '\\r', '\\': '\\\\', ']': '\\]', '^': '\\^', '-': '\\-' }[d] ?? lit(d);
+            continue;
+          }
+          if (c === '[' && pat[j + 1] === ':') {
+            const m = /^\[:(\w+):\]/.exec(pat.slice(j));
+            if (m) { body += POSIX[m[1]] ?? ''; j += m[0].length - 1; continue; }
+          }
+          body += c === '[' ? '\\[' : c;
+        }
+        if (!ok) { out += '\\['; break; }
+        out += '[' + body + ']';
+        i = j;
+        break;
+      }
+    }
+  }
+  if (ze >= 0) out = out.slice(0, ze) + '(?=' + out.slice(ze) + ')';
+  if (zs >= 0) out = '(?<=' + out.slice(0, zs) + ')' + out.slice(zs);
+  if (icase === null) icase = ignorecase && !(smartcase && /[A-Z]/.test(pat.replace(/\\./g, '')));
+  return new RegExp(out, 'g' + (icase ? 'i' : ''));
+}
+
+function matchesIn(line, re) {
+  const out = [];
+  re.lastIndex = 0;
+  let m;
+  while ((m = re.exec(line))) {
+    out.push([m.index, m.index + m[0].length]);
+    if (m[0] === '') re.lastIndex++;
+    if (re.lastIndex > line.length) break;
+  }
+  return out;
+}
+
+const escapeVim = (t) => t.replace(/[\\/.*$^~[\]]/g, '\\$&');
+
+// "~" in a replacement: the previous replacement
+function tildeRep(rep, prev) {
+  let out = '';
+  for (let i = 0; i < rep.length; i++) {
+    if (rep[i] === '\\') { out += rep[i] + (rep[i + 1] ?? ''); i++; }
+    else if (rep[i] === '~') out += prev;
+    else out += rep[i];
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- syntax highlighting
+
+// The colors are those of the terminal color scheme (ANSI colors), so that
+// they follow the colorscheme command.
+const COLORS = {
+  comment: '90', keyword: '35', string: '32', number: '33', constant: '33', type: '36', builtin: '36',
+  func: '34', preproc: '95', special: '31', heading: '1;34', bold: '1', italic: '3', link: '4;34', label: '34',
+};
+
+const kw = (words) => new RegExp(`\\b(?:${words.trim().split(/\s+/).join('|')})\\b`, 'y');
+const closeComment = (end) => [[new RegExp(`.*?${end}`, 'y'), 'comment', ''], [/.*/y, 'comment']];
+
+// Each language: states -> rules [regex (sticky), class, next state]. The
+// state '' is the normal one; a state can last several lines (a comment...),
+// except those whose name starts with _ (they end with the line).
+const LANGS = {
+  python: {
+    '': [
+      [/\s+/y, null],
+      [/#.*/y, 'comment'],
+      [/(?:[rRbBuUfF]{1,2})?"""/y, 'string', 'q3'],
+      [/(?:[rRbBuUfF]{1,2})?'''/y, 'string', 'a3'],
+      [/(?:[rRbBuUfF]{1,2})?"(?:[^"\\]|\\.)*(?:"|$)/y, 'string'],
+      [/(?:[rRbBuUfF]{1,2})?'(?:[^'\\]|\\.)*(?:'|$)/y, 'string'],
+      [/^\s*@[\w.]+/y, 'preproc'],
+      [/(?<=\bdef\s+)\w+/y, 'func'],
+      [/(?<=\bclass\s+)\w+/y, 'type'],
+      [kw('False None True'), 'constant'],
+      [kw(`and as assert async await break class continue def del elif else except finally for from
+        global if import in is lambda nonlocal not or pass raise return try while with yield match case`), 'keyword'],
+      [kw('self cls'), 'special'],
+      [kw(`print len range int str float list dict set tuple bool open input enumerate zip map filter
+        sorted reversed sum min max abs round type isinstance super object repr hex oct bin chr ord any
+        all iter next format id hash divmod pow vars dir help getattr setattr hasattr exit bytes`), 'builtin'],
+      [/\b[A-Z]\w*(?:Error|Exception|Interrupt|Warning)\b|\bStopIteration\b/y, 'type'],
+      [/\b(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|\d[\d_]*\.?[\d_]*(?:[eE][+-]?\d+)?j?)/y, 'number'],
+      [/[A-Za-z_]\w*(?=\()/y, 'func'],
+      [/\w+/y, null],
+    ],
+    q3: [[/(?:[^"\\]|\\.|"(?!""))*"""/y, 'string', ''], [/.*/y, 'string']],
+    a3: [[/(?:[^'\\]|\\.|'(?!''))*'''/y, 'string', ''], [/.*/y, 'string']],
+  },
+  c: {
+    '': [
+      [/\s+/y, null],
+      [/\/\/.*/y, 'comment'],
+      [/\/\*/y, 'comment', 'cm'],
+      [/^\s*#\s*include\b/y, 'preproc', '_inc'],
+      [/^\s*#\s*\w+/y, 'preproc'],
+      [/"(?:[^"\\]|\\.)*(?:"|$)/y, 'string'],
+      [/'(?:[^'\\]|\\.)*'/y, 'string'],
+      [kw('NULL true false EOF stdin stdout stderr'), 'constant'],
+      [kw(`if else for while do switch case default break continue return goto sizeof typedef struct
+        union enum static const extern volatile register inline restrict`), 'keyword'],
+      [kw('int char void float double long short unsigned signed bool _Bool FILE'), 'type'],
+      [/\b[a-z_]\w*_t\b/y, 'type'],
+      [/\b(?:0[xX][0-9a-fA-F]+|\d+\.?\d*(?:[eE][+-]?\d+)?)[uUlLfF]*/y, 'number'],
+      [/\w+(?=\s*\()/y, 'func'],
+      [/\w+/y, null],
+    ],
+    cm: closeComment('\\*\\/'),
+    _inc: [[/\s*(?:<[^>]*>|"[^"]*")/y, 'string', ''], [/.*/y, null, '']],
+  },
+  javascript: {
+    '': [
+      [/\s+/y, null],
+      [/^#!.*/y, 'comment'],
+      [/\/\/.*/y, 'comment'],
+      [/\/\*/y, 'comment', 'cm'],
+      [/"(?:[^"\\]|\\.)*(?:"|$)/y, 'string'],
+      [/'(?:[^'\\]|\\.)*(?:'|$)/y, 'string'],
+      [/`/y, 'string', 'tpl'],
+      [kw('true false null undefined NaN Infinity'), 'constant'],
+      [kw('this super'), 'special'],
+      [kw(`break case catch class const continue debugger default delete do else export extends
+        finally for function if import in instanceof let new of return static switch throw try typeof
+        var void while with yield async await from as`), 'keyword'],
+      [/\b(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|\d[\d_]*\.?[\d_]*(?:[eE][+-]?\d+)?n?)/y, 'number'],
+      [/[A-Z][\w$]*/y, 'type'],
+      [/[\w$]+(?=\s*\()/y, 'func'],
+      [/[\w$]+/y, null],
+    ],
+    cm: closeComment('\\*\\/'),
+    tpl: [
+      [/(?:[^`\\$]|\\.|\$(?!\{))*`/y, 'string', ''],
+      [/(?:[^`\\$]|\\.|\$(?!\{))+/y, 'string'],
+      [/\$\{[^}]*\}/y, 'special'],
+    ],
+  },
+  sh: {
+    '': [
+      [/\s+/y, null],
+      [/(?<![^\s;|&(])#.*/y, 'comment'],
+      [/"/y, 'string', 'dq'],
+      [/'[^']*(?:'|$)/y, 'string'],
+      [/\$(?:\{[^}]*\}|\w+|[@#?$!*0-9-])/y, 'special'],
+      [kw('if then else elif fi for while until do done case esac in function return exit break continue'), 'keyword'],
+      [kw('echo cd export read test printf local set unset shift source eval exec true false'), 'builtin'],
+      [/[\w-]+(?=\s*\(\))/y, 'func'],
+      [/\b\d+\b/y, 'number'],
+      [/[\w.\/-]+/y, null],
+    ],
+    dq: [
+      [/(?:[^"\\$]|\\.)*"/y, 'string', ''],
+      [/(?:[^"\\$]|\\.)+/y, 'string'],
+      [/\$(?:\{[^}]*\}|\w+|[@#?$!*0-9-])/y, 'special'],
+      [/\$/y, 'string'],
+    ],
+  },
+  wat: {
+    '': [
+      [/\s+/y, null],
+      [/;;.*/y, 'comment'],
+      [/\(;/y, 'comment', 'cm'],
+      [/"(?:[^"\\]|\\.)*(?:"|$)/y, 'string'],
+      [/\$[\w.$!#%&'*+\-/:<=>?@\\^`|~]+/y, 'func'],
+      [/\b(?:i32|i64|f32|f64|v128)\.\w+(?:\/\w+)?/y, 'builtin'],
+      [/\b(?:local|global|memory|table)\.\w+/y, 'builtin'],
+      [kw(`module func param result local global export import memory data type table elem start mut offset
+        block loop if then else end br br_if br_table return call call_indirect drop select unreachable nop`), 'keyword'],
+      [kw('i32 i64 f32 f64 v128 funcref externref'), 'type'],
+      [/-?\b(?:0x[0-9a-fA-F_]+|\d[\d_]*(?:\.\d+)?(?:e[+-]?\d+)?)\b/y, 'number'],
+      [/[\w.]+/y, null],
+    ],
+    cm: closeComment(';\\)'),
+  },
+  toml: {
+    '': [
+      [/^\s*\[\[?[^\]]*\]\]?/y, 'preproc'],
+      [/^\s*[\w.\-"']+(?=\s*=)/y, 'label'],
+      [/\s+/y, null],
+      [/#.*/y, 'comment'],
+      [/"""/y, 'string', 'q3'],
+      [/'''/y, 'string', 'a3'],
+      [/"(?:[^"\\]|\\.)*(?:"|$)/y, 'string'],
+      [/'[^']*(?:'|$)/y, 'string'],
+      [kw('true false'), 'constant'],
+      [/\d{4}-\d\d-\d\d(?:[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?)?(?:Z|[+-]\d\d:\d\d)?/y, 'number'],
+      [/[+-]?(?:0x[0-9a-fA-F_]+|\d[\d_]*(?:\.[\d_]+)?(?:[eE][+-]?\d+)?|inf|nan)\b/y, 'number'],
+      [/\w+/y, null],
+    ],
+    q3: [[/(?:[^"\\]|\\.|"(?!""))*"""/y, 'string', ''], [/.*/y, 'string']],
+    a3: [[/.*?'''/y, 'string', ''], [/.*/y, 'string']],
+  },
+  markdown: {
+    '': [
+      [/^```.*/y, 'preproc', 'code'],
+      [/^ {0,3}#{1,6}(?:\s.*|$)/y, 'heading'],
+      [/^(?:-{3,}|\*{3,}|_{3,})\s*$/y, 'preproc'],
+      [/^\s*>.*/y, 'comment'],
+      [/^\s*(?:[-*+]|\d+[.)])(?=\s)/y, 'keyword'],
+      [/`[^`]+`/y, 'string'],
+      [/\*\*[^*]+\*\*|__[^_]+__/y, 'bold'],
+      [/\*[^*\s][^*]*\*|\b_[^_\s][^_]*_\b/y, 'italic'],
+      [/!?\[[^\]]*\]\([^)]*\)/y, 'link'],
+      [/\w+/y, null],
+      [/\s+/y, null],
+    ],
+    code: [[/^```\s*$/y, 'preproc', ''], [/.*/y, 'string']],
+  },
+  vim: {
+    '': [
+      [/^\s*".*/y, 'comment'],
+      [/\s+"[^"]*$/y, 'comment'],
+      [/\s+/y, null],
+      [/"(?:[^"\\]|\\.)*"/y, 'string'],
+      [/'[^']*'/y, 'string'],
+      [/<[\w-]+>/y, 'special'],
+      [kw(`set setlocal let map nmap vmap xmap omap imap cmap noremap nnoremap vnoremap xnoremap onoremap
+        inoremap cnoremap unmap syntax filetype colorscheme if else elseif endif for endfor while
+        endwhile function endfunction call autocmd augroup source echo nohlsearch`), 'keyword'],
+      [/\b\d+\b/y, 'number'],
+      [/\w+/y, null],
+    ],
+  },
+  help: {
+    '': [
+      [/^[A-Z][A-Z0-9 ~./()'-]*$/y, 'heading'],
+      [/^  \S(?:\S| (?! ))*/y, 'keyword'],
+      [/CTRL-\S+/y, 'special'],
+      [/<[\w-]+>/y, 'special'],
+      [/\w+/y, null],
+      [/\s+/y, null],
+    ],
+  },
+};
+LANGS.json = LANGS.javascript;
+
+function tokenizeLine(lang, line, state) {
+  const spans = [];
+  let i = 0;
+  while (i < line.length) {
+    const rules = lang[state] ?? lang[''];
+    let hit = false;
+    for (const [re, cls, next] of rules) {
+      re.lastIndex = i;
+      const m = re.exec(line);
+      if (m && m[0].length) {
+        if (cls) spans.push([i, i + m[0].length, cls]);
+        i += m[0].length;
+        if (next !== undefined) state = next;
+        hit = true;
+        break;
+      }
+    }
+    if (!hit) i++;
+  }
+  if (state.startsWith('_')) state = '';
+  return { spans, state };
+}
+
+const EXTENSIONS = {
+  py: 'python', pyw: 'python', c: 'c', h: 'c', js: 'javascript', mjs: 'javascript', cjs: 'javascript',
+  json: 'json', sh: 'sh', bash: 'sh', wat: 'wat', wast: 'wat', toml: 'toml', md: 'markdown',
+  markdown: 'markdown', vim: 'vim',
+};
+
+// ---------------------------------------------------------------- the editor
+
+class Vim {
+  constructor(sys) {
+    this.sys = sys;
+    this.o = {};
+    for (const [name, [, value]] of Object.entries(OPTIONS)) this.o[name] = value;
+    this.regs = {};
+    this.maps = { n: new Map(), v: new Map(), o: new Map(), i: new Map(), c: new Map() };
+    this.leader = '\\';
+    this.userQ = [];   // keys typed by the user, not read yet
+    this.backQ = [];   // keys given back (not recorded again in a macro)
+    this.pendQ = [];   // keys to run before reading the user: macros, mappings, the . command
+    this.wake = null;
+    this.pasting = null;
+    this.pendCount = 0;
+    this.mode = 'normal'; // normal insert replace visual vline insert-normal
+    this.msg = '';
+    this.msgErr = false;
+    this.showcmd = '';
+    this.cmdline = null;
+    this.popup = null;
+    this.history = { ':': [], '/': [] };
+    this.lastSearch = null;
+    this.searchDir = 1;
+    this.noh = false;
+    this.incMatch = null;
+    this.lastSub = null;
+    this.lastRep = '';
+    this.lastFind = null;
+    this.lastChange = null;
+    this.dotRec = null;
+    this.isChange = false;
+    this.recording = null;
+    this.recBuf = null;
+    this.lastMacro = null;
+    this.lastEx = null;
+    this.lastShell = null;
+    this.args = [];
+    this.argi = 0;
+    this.altName = null;
+    this.bufStack = [];   // the buffers under the help
+    this.visual = null;
+    this.depth = 0;
+    this.dirty = false;
+    this.gstate = null;
+    this.hlCache = new Map();
+    this.ai = null;       // a line whose indentation was added automatically
+    this.done = false;
+    this.away = false;
+  }
+
+  async run(argv) {
+    const sys = this.sys;
+    let plus = null;
+    const files = [];
+    for (const a of argv) {
+      if (a.startsWith('+')) plus = a.slice(1);
+      else if (a === '-h' || a === '--help') {
+        sys.stdout.write('usage: vim [+N] [FILE]...\n  +N   start at line N (+ alone: the last line, +/text: the first "text")\nInside vim, type :help\n');
+        return 0;
+      } else files.push(a);
+    }
+    this.args = files;
+    this.buf = this.newBuffer('');
+    this.grab();
+    const offInt = sys.onInterrupt(() => {}); // Ctrl+C is a key for vim, never a reason to stop
+    const offResize = sys.tty.onResize(() => this.render());
+    sys.tty.write('\x1b[?1049h\x1b[?2004h\x1b[2 q');
+    try {
+      const errors = await this.sourceVimrc();
+      this.edit(files[0] ?? '');
+      this.applyMouse();
+      if (errors.length) await this.more(errors);
+      if (plus !== null) {
+        try { await this.ex(plus === '' ? '$' : plus); } catch (e) { this.handleError(e); }
+      }
+      while (!this.done) {
+        try { await this.normalCommand(); } catch (e) { this.handleError(e); }
+      }
+    } finally {
+      offResize();
+      offInt();
+      this.release();
+      sys.tty.write('\x1b[?1000l\x1b[?1006l\x1b[?2004l\x1b[0 q\x1b[?1049l');
+    }
+    return 0;
+  }
+
+  handleError(e) {
+    if (!(e instanceof VimError)) {
+      console.error(e);
+      e = new VimError(`Internal error: ${e.message}`);
+    }
+    this.error(e.message);
+    this.flushPending();
+    this.mode = 'normal';
+    this.visual = null;
+    this.cmdline = null;
+    this.popup = null;
+    this.incMatch = null;
+    this.clampCursor(false);
+    this.setCursorShape();
+  }
+
+  flushPending() {
+    const e = this.pendQ.indexOf(END);
+    this.pendQ.splice(0, e < 0 ? this.pendQ.length : e);
+  }
+
+  error(m) { this.msg = m; this.msgErr = true; }
+  info(m) { this.msg = m; this.msgErr = false; }
+  beep() { this.flushPending(); return false; } // a failing command also stops a macro
+
+  // ------------------------------------------------------------ keyboard
+
+  grab() {
+    this.releaseFn = this.sys.tty.raw((d) => {
+      this.userQ.push(...this.splitInput(d));
+      if (this.wake) this.wake();
+    });
+  }
+
+  release() { this.releaseFn?.(); this.releaseFn = null; }
+
+  splitInput(data) {
+    const out = [];
+    let i = 0;
+    while (i < data.length) {
+      if (this.pasting !== null) {
+        const end = data.indexOf('\x1b[201~', i);
+        if (end < 0) { this.pasting += data.slice(i); break; }
+        this.pasting += data.slice(i, end);
+        if (this.pasting) out.push(PASTE + this.pasting.replace(/\r\n?/g, '\n'));
+        this.pasting = null;
+        i = end + 6;
+        continue;
+      }
+      if (data.startsWith('\x1b[200~', i)) { this.pasting = ''; i += 6; continue; }
+      if (data[i] === ESC && (data[i + 1] === '[' || data[i + 1] === 'O') && i + 2 < data.length) {
+        let j = i + 2;
+        while (j < data.length && !/[@-~]/.test(data[j])) j++;
+        const k = keyOfSeq(data.slice(i, j + 1));
+        if (k) out.push(k);
+        i = j + 1;
+        continue;
+      }
+      const ch = String.fromCodePoint(data.codePointAt(i));
+      out.push(ch);
+      i += ch.length;
+    }
+    return out;
+  }
+
+  waitInput(ms) {
+    return new Promise((resolve) => {
+      if (this.userQ.length) { resolve(true); return; }
+      const t = ms == null ? null : setTimeout(() => { this.wake = null; resolve(false); }, ms);
+      this.wake = () => { this.wake = null; clearTimeout(t); resolve(true); };
+    });
+  }
+
+  /** The next key typed by the user (the screen is drawn while waiting). */
+  async rawKey(render = true) {
+    this.pendCount = 0;
+    if (this.backQ.length) return this.backQ.shift();
+    while (!this.userQ.length) {
+      if (render) this.render();
+      await this.waitInput();
+    }
+    const k = this.userQ.shift();
+    if (this.recBuf) this.recBuf.push(k);
+    return k;
+  }
+
+  /** The next key, after mappings of `mode` (n v o i c, or null for none). */
+  async key(mode = null) {
+    const k = await this.mapped(mode);
+    if (this.dotRec) this.dotRec.push(k);
+    return k;
+  }
+
+  async mapped(mode) {
+    if (this.pendQ.length) {
+      if (this.pendQ[0] === END) return ESC; // the keys of :normal are over: like Esc
+      if (++this.pendCount % 5000 === 0) {
+        // a macro that never ends: let the page breathe, and stop on Ctrl+C
+        await new Promise((r) => setTimeout(r));
+        const i = this.userQ.indexOf(ctrl('C'));
+        if (i >= 0) { this.userQ.splice(i, 1); throw new VimError('Interrupted'); }
+      }
+      return this.pendQ.shift();
+    }
+    const k = await this.rawKey();
+    const maps = mode && this.maps[mode];
+    if (!maps || !maps.size) return k;
+    const seq = [k];
+    for (;;) {
+      const s = seq.join('\0');
+      const exact = maps.get(s);
+      let longer = false;
+      for (const key of maps.keys()) if (key.length > s.length && key.startsWith(s + '\0')) { longer = true; break; }
+      let more = false;
+      if (longer) more = this.userQ.length > 0 || this.backQ.length > 0 || await this.waitInput(this.o.timeoutlen);
+      if (!more) {
+        if (exact) {
+          this.pendQ.unshift(...exact.rhs);
+          return this.mapped(null);
+        }
+        this.backQ.unshift(...seq.slice(1));
+        return seq[0];
+      }
+      seq.push(await this.rawKey(false));
+    }
+  }
+
+  // ------------------------------------------------------------ buffers
+
+  newBuffer(name) {
+    return {
+      name, lines: [''], cy: 0, cx: 0, want: 0, top: 0, left: 0, undo: [], redo: [], id: 0, savedId: 0,
+      nextId: 1, marks: {}, jumps: [], jumpi: 0, lo: {}, crlf: false, help: false, lastVisual: null,
+    };
+  }
+
+  /** Read a file into a new buffer (the old one is forgotten, as in Vim without 'hidden'). */
+  edit(name) {
+    const fs = this.sys.fs;
+    const b = this.newBuffer(name);
+    let info = name ? `"${name}"` : '';
+    if (name && fs.exists(name)) {
+      if (fs.isDir(name)) info += ' is a directory';
+      else {
+        const st = fs.stat(name);
+        let text = fs.readFile(name);
+        const bytes = new TextEncoder().encode(text).length;
+        if (text.includes('\r\n')) { b.crlf = true; text = text.replace(/\r\n/g, '\n'); }
+        const noeol = text.length > 0 && !text.endsWith('\n');
+        b.lines = text.length ? (noeol ? text : text.slice(0, -1)).split('\n') : [''];
+        const flags = [noeol && '[noeol]', b.crlf && '[dos]', st.binary && '[binary]'].filter(Boolean).join('');
+        info += `${flags ? ' ' + flags : ''} ${text.length ? b.lines.length : 0}L, ${bytes}B`;
+      }
+    } else if (name) info += ' [New]';
+    this.buf = b;
+    this.detectFiletype();
+    this.info(info);
+    return b;
+  }
+
+  detectFiletype() {
+    const b = this.buf;
+    const name = (b.name || '').split('/').pop();
+    const first = b.lines[0] || '';
+    let ft = EXTENSIONS[/\.([^.]+)$/.exec(name)?.[1]?.toLowerCase()] ?? '';
+    if (!ft && /^[._]?vimrc$/.test(name)) ft = 'vim';
+    if (!ft && first.startsWith('#!')) {
+      if (/^#!\s*js\b/.test(first)) ft = 'javascript';
+      else if (/python/.test(first)) ft = 'python';
+      else if (/\b(ba|da|z|k)?sh\b/.test(first)) ft = 'sh';
+    }
+    this.setFiletype(ft);
+  }
+
+  setFiletype(ft) {
+    const b = this.buf;
+    b.lo.filetype = ft;
+    // like Vim's plugin for Python (the PEP 8 style): 4 spaces
+    if (ft === 'python') Object.assign(b.lo, { expandtab: true, shiftwidth: 4, softtabstop: 4, tabstop: 8 });
+  }
+
+  opt(n) { return n in this.buf.lo ? this.buf.lo[n] : this.o[n]; }
+  sw() { return this.opt('shiftwidth') || this.opt('tabstop'); }
+  sts() { const s = this.opt('softtabstop'); return s < 0 ? this.sw() : s; }
+  modified() { const b = this.buf; return !b.help && b.id !== b.savedId; }
+  textRows() { return Math.max(1, this.sys.tty.rows - 1); }
+  so() { return Math.min(this.o.scrolloff, Math.floor((this.textRows() - 1) / 2)); }
+
+  setCursorShape() {
+    this.sys.tty.write(this.mode === 'insert' ? '\x1b[6 q' : this.mode === 'replace' ? '\x1b[4 q' : '\x1b[2 q');
+  }
+
+  applyMouse() { this.sys.tty.write(this.o.mouse ? '\x1b[?1000h\x1b[?1006h' : '\x1b[?1000l\x1b[?1006l'); }
+
+  // display width of a character at display column v
+  charW(ch, v) {
+    if (ch === '\t') { const ts = this.opt('tabstop'); return ts - (v % ts); }
+    const c = ch.charCodeAt(0);
+    return c < 32 || c === 127 ? 2 : 1;
+  }
+
+  vcol(line, c) {
+    let v = 0;
+    for (let i = 0; i < c && i < line.length; i++) v += this.charW(line[i], v);
+    return v + Math.max(0, c - line.length);
+  }
+
+  // the character at display column `want`
+  colAt(line, want) {
+    let v = 0;
+    for (let i = 0; i < line.length; i++) {
+      const w = this.charW(line[i], v);
+      if (v + w > want) return i;
+      v += w;
+    }
+    return line.length;
+  }
+
+  clampCursor(ins = this.mode === 'insert' || this.mode === 'replace') {
+    const b = this.buf;
+    b.cy = clamp(b.cy, 0, b.lines.length - 1);
+    const len = b.lines[b.cy].length;
+    b.cx = clamp(b.cx, 0, ins ? len : Math.max(0, len - 1));
+  }
+
+  firstNonBlank(l) {
+    const s = this.buf.lines[l] ?? '';
+    return Math.min(/^[ \t]*/.exec(s)[0].length, Math.max(0, s.length - 1));
+  }
+
+  // ------------------------------------------------------------ changing the text
+
+  checkMod() {
+    if (this.buf.help) throw new VimError("E21: Cannot make changes, 'modifiable' is off");
+  }
+
+  set(l, s) {
+    const L = this.buf.lines;
+    if (L[l] === s) return;
+    this.checkMod();
+    L[l] = s;
+    this.dirty = true;
+  }
+
+  splice(at, del, ins = []) {
+    this.checkMod();
+    const L = this.buf.lines;
+    L.splice(at, del);
+    for (let k = 0; k < ins.length; k += 10000) L.splice(at + k, 0, ...ins.slice(k, k + 10000));
+    const g = this.gstate;
+    if (g) {
+      g.marks.splice(at, del, ...ins.map(() => false));
+      if (at < g.hint) g.hint = Math.max(at, g.hint + ins.length - del);
+    }
+    if (!L.length) { L.push(''); if (g) g.marks.push(false); }
+    this.dirty = true;
+  }
+
+  getText(r) {
+    const L = this.buf.lines;
+    if (r.line) return { lines: L.slice(r.s.l, r.e.l + 1), line: true };
+    if (r.s.l === r.e.l) return { lines: [L[r.s.l].slice(r.s.c, r.e.c)], line: false };
+    return { lines: [L[r.s.l].slice(r.s.c), ...L.slice(r.s.l + 1, r.e.l), L[r.e.l].slice(0, r.e.c)], line: false };
+  }
+
+  deleteRange(r) {
+    const L = this.buf.lines;
+    if (r.line) return this.splice(r.s.l, r.e.l - r.s.l + 1);
+    if (r.s.l === r.e.l && r.s.c === r.e.c) return;
+    this.splice(r.s.l, r.e.l - r.s.l + 1, [L[r.s.l].slice(0, r.s.c) + L[r.e.l].slice(r.e.c)]);
+  }
+
+  mapRange(r, f) {
+    const L = this.buf.lines;
+    for (let l = r.s.l; l <= r.e.l; l++) {
+      const s = L[l];
+      if (r.line) { this.set(l, f(s)); continue; }
+      const a = l === r.s.l ? r.s.c : 0, z = l === r.e.l ? r.e.c : s.length;
+      this.set(l, s.slice(0, a) + f(s.slice(a, z)) + s.slice(z));
+    }
+  }
+
+  makeIndent(v) {
+    if (this.opt('expandtab')) return ' '.repeat(v);
+    const ts = this.opt('tabstop');
+    return '\t'.repeat(Math.floor(v / ts)) + ' '.repeat(v % ts);
+  }
+
+  addIndent(indent, d) {
+    return this.makeIndent(Math.max(0, this.vcol(indent, indent.length) + d * this.sw()));
+  }
+
+  shift(a, z, dir, times) {
+    const L = this.buf.lines;
+    for (let l = a; l <= z; l++) {
+      const s = L[l];
+      if (!s.length) continue;
+      const ind = /^[ \t]*/.exec(s)[0];
+      this.set(l, this.addIndent(ind, dir * times) + s.slice(ind.length));
+    }
+    const n = z - a + 1;
+    if (n > 2) this.info(`${n} lines ${dir > 0 ? '>' : '<'}ed ${times} time${times > 1 ? 's' : ''}`);
+  }
+
+  // ------------------------------------------------------------ drawing
+
+  tokenize(ft, lang, line, state) {
+    const key = ft + '\u0001' + state + '\u0001' + line;
+    let r = this.hlCache.get(key);
+    if (r) return r;
+    r = tokenizeLine(lang, line, state);
+    if (this.hlCache.size > 20000) this.hlCache.clear();
+    this.hlCache.set(key, r);
+    return r;
+  }
+
+  scrollToCursor(textRows, width, ins) {
+    const b = this.buf, L = b.lines;
+    b.cy = clamp(b.cy, 0, L.length - 1);
+    b.top = clamp(b.top, 0, L.length - 1);
+    const so = Math.min(this.o.scrolloff, Math.floor((textRows - 1) / 2));
+    if (b.cy - so < b.top) b.top = Math.max(0, b.cy - so);
+    const need = Math.min(L.length - 1, b.cy + so);
+    if (need > b.top + textRows - 1) b.top = need - textRows + 1;
+    if (!this.o.wrap) {
+      const v = this.vcol(L[b.cy], b.cx);
+      if (v < b.left) b.left = v;
+      else if (v >= b.left + width) b.left = v - width + 1;
+      return;
+    }
+    b.left = 0;
+    const rowsOf = (i) => Math.max(1, Math.ceil((this.vcol(L[i], L[i].length) + (this.o.list ? 1 : 0) + (ins && i === b.cy ? 1 : 0)) / width));
+    let total = 0;
+    for (let i = b.top; i <= need; i++) total += rowsOf(i);
+    while (total > textRows && b.top < b.cy) { total -= rowsOf(b.top); b.top++; }
+  }
+
+  selection() {
+    const b = this.buf, v = this.visual;
+    if (!v) return null;
+    let s = v.anchor, e = { l: b.cy, c: b.cx };
+    if (e.l < s.l || (e.l === s.l && e.c < s.c)) [s, e] = [e, s];
+    return { s, e, line: v.kind === 'V' };
+  }
+
+  cells(i, spans, hlRe, sel, paren) {
+    const line = this.buf.lines[i], n = line.length;
+    const attr = new Array(n).fill('');
+    if (spans) for (const [s, e, cls] of spans) { const a = COLORS[cls] ?? ''; for (let k = s; k < e; k++) attr[k] = a; }
+    if (hlRe) for (const [s, e] of matchesIn(line, hlRe)) for (let k = s; k < e && k < n; k++) attr[k] = '30;43';
+    const im = this.incMatch;
+    if (im && im.l === i) for (let k = im.c; k < Math.max(im.c + im.len, im.c + 1) && k < n; k++) attr[k] = '7';
+    if (paren) for (const p of paren) if (p.l === i) attr[p.c] = '30;46';
+    let selEmpty = false;
+    if (sel && i >= sel.s.l && i <= sel.e.l) {
+      const a = sel.line || i > sel.s.l ? 0 : sel.s.c;
+      const z = sel.line || i < sel.e.l ? n : Math.min(n, sel.e.c + 1);
+      for (let k = a; k < z; k++) attr[k] = attr[k] ? attr[k] + ';7' : '7';
+      selEmpty = n === 0;
+    }
+    const cells = [];
+    const ts = this.opt('tabstop');
+    let v = 0;
+    for (let k = 0; k < n; k++) {
+      const ch = line[k], a = attr[k];
+      if (ch === '\t') {
+        const w = ts - (v % ts);
+        if (this.o.list) {
+          const la = a.includes('7') ? '34;7' : '34';
+          cells.push(['>', la]);
+          for (let j = 1; j < w; j++) cells.push(['-', la]);
+        } else for (let j = 0; j < w; j++) cells.push([' ', a]);
+        v += w;
+      } else if (ch < ' ' || ch === '\x7f') {
+        const ca = a.includes('7') ? '34;7' : '34';
+        cells.push(['^', ca], [ch === '\x7f' ? '?' : String.fromCharCode(ch.charCodeAt(0) + 64), ca]);
+        v += 2;
+      } else if (/[\uD800-\uDBFF]/.test(ch) && k + 1 < n) {
+        cells.push([ch + line[k + 1], a], ['', a]); // a wide character (emoji): two cells
+        k++;
+        v += 2;
+      } else {
+        cells.push([ch, a]);
+        v++;
+      }
+    }
+    if (selEmpty) cells.push([' ', '7']);
+    if (this.o.list) cells.push(['$', '34']);
+    return cells;
+  }
+
+  emit(cells, from, to) {
+    let out = '', attr = null;
+    for (let i = from; i < to && i < cells.length; i++) {
+      const [t, a] = cells[i];
+      if (a !== attr) { out += `\x1b[0${a ? ';' + a : ''}m`; attr = a; }
+      out += t;
+    }
+    return out;
+  }
+
+  render() {
+    if (this.away) return;
+    const sys = this.sys, b = this.buf, L = b.lines, o = this.o;
+    const rows = sys.tty.rows, cols = sys.tty.cols;
+    const textRows = Math.max(1, rows - 1);
+    const nuw = o.number || o.relativenumber ? Math.max(3, String(L.length).length) + 1 : 0;
+    const width = Math.max(1, cols - nuw);
+    const ins = this.mode === 'insert' || this.mode === 'replace';
+    this.scrollToCursor(textRows, width, ins);
+
+    const ft = this.opt('filetype');
+    const lang = o.syntax !== 'off' ? LANGS[ft] : null;
+    const spans = [];
+    if (lang) {
+      let st = '';
+      const end = Math.min(L.length, b.top + textRows);
+      for (let i = 0; i < end; i++) {
+        const r = this.tokenize(ft, lang, L[i], st);
+        if (i >= b.top) spans[i] = r.spans;
+        st = r.state;
+      }
+    }
+    let hlRe = null;
+    if (o.hlsearch && !this.noh && this.lastSearch) try { hlRe = this.compile(this.lastSearch); } catch { /* bad pattern */ }
+    const sel = this.selection();
+    let paren = null;
+    if (!sel && !this.cmdline) {
+      const ch = L[b.cy][b.cx];
+      if (ch && '()[]{}'.includes(ch)) {
+        const m = this.findMatch({ l: b.cy, c: b.cx }, 20000);
+        if (m) paren = [{ l: b.cy, c: b.cx }, m];
+      }
+    }
+
+    let out = '\x1b[?2026h\x1b[?25l';
+    let row = 0, curRow = 0, curCol = 0, lastShown = b.top - 1;
+    this.rowMap = [];
+    this.nuw = nuw;
+    for (let i = b.top; i < L.length && row < textRows; i++) {
+      const cells = this.cells(i, spans[i], hlRe, sel, paren);
+      const extra = ins && i === b.cy ? 1 : 0;
+      const nrows = o.wrap ? Math.max(1, Math.ceil((cells.length + extra) / width)) : 1;
+      if (o.wrap && row + nrows > textRows && i > b.top) {
+        for (; row < textRows; row++) out += `\x1b[${row + 1};1H\x1b[0;1;34m@\x1b[0m\x1b[K`;
+        break;
+      }
+      if (i === b.cy) {
+        const line = L[i];
+        let v = this.vcol(line, b.cx);
+        if (!ins && b.cx < line.length) v += this.charW(line[b.cx], v) - 1; // on a tab: at its end, like Vim
+        this.rulerV = v + 1;
+        if (!ins && line[b.cx] === '\t') this.rulerV = v + 1;
+        curRow = row + (o.wrap ? Math.floor(v / width) : 0);
+        curCol = nuw + (o.wrap ? v % width : v - b.left);
+      }
+      for (let k = 0; k < nrows && row < textRows; k++, row++) {
+        out += `\x1b[${row + 1};1H`;
+        if (nuw) {
+          if (k === 0) {
+            let num;
+            if (o.relativenumber) {
+              const d = Math.abs(i - b.cy);
+              num = d === 0 && o.number ? String(i + 1).padEnd(nuw - 1) : String(d).padStart(nuw - 1);
+            } else num = String(i + 1).padStart(nuw - 1);
+            out += `\x1b[0;33m${num} `;
+          } else out += '\x1b[0m' + ' '.repeat(nuw);
+        }
+        const from = o.wrap ? k * width : b.left;
+        out += this.emit(cells, from, from + width) + '\x1b[0m\x1b[K';
+        this.rowMap[row] = { l: i, from };
+      }
+      lastShown = i;
+    }
+    for (; row < textRows; row++) out += `\x1b[${row + 1};1H\x1b[0;1;34m~\x1b[0m\x1b[K`;
+    if (!b.name && L.length === 1 && !L[0] && b.id === 0 && !b.help && !this.msg) out += this.intro(rows, cols);
+
+    // the last line: command line, message or mode, then showcmd and the ruler
+    out += `\x1b[${rows};1H\x1b[0m`;
+    let cursor;
+    if (this.cmdline) {
+      const { prompt, text, pos } = this.cmdline;
+      const shown = showCtrl(prompt + text);
+      const cpos = showCtrl(prompt + text.slice(0, pos)).length;
+      const off = cpos >= cols ? cpos - cols + 1 : 0;
+      out += shown.slice(off, off + cols) + '\x1b[K';
+      cursor = [rows, cpos - off + 1];
+    } else {
+      let left = '', len = 0;
+      if (this.msg) {
+        const m = this.msg.slice(0, cols - 1);
+        left = this.msgErr ? `\x1b[0;97;41m${m}\x1b[0m` : m;
+        len = m.length;
+      } else if (o.showmode) {
+        const t = { insert: '-- INSERT --', replace: '-- REPLACE --', visual: '-- VISUAL --', vline: '-- VISUAL LINE --', 'insert-normal': '-- (insert) --' }[this.mode];
+        if (t) { left = `\x1b[1m${t}\x1b[0m`; len = t.length; }
+      }
+      if (this.recording) { left += `recording @${this.recording}`; len += 12; }
+      out += left + '\x1b[K';
+      if (len < cols - 30) {
+        let sc = this.showcmd;
+        if (!sc && sel) sc = sel.line || sel.s.l !== sel.e.l ? String(sel.e.l - sel.s.l + 1) : String(sel.e.c - sel.s.c + 1);
+        if (o.showcmd && sc) out += `\x1b[${rows};${cols - 28}H${showCtrl(sc).slice(-10)}`;
+        if (o.ruler) out += `\x1b[${rows};${cols - 17}H${this.ruler(textRows, lastShown)}`;
+      }
+      cursor = [curRow + 1, curCol + 1];
+    }
+    if (this.popup) out += this.drawPopup(rows, cols, textRows, width);
+    out += `\x1b[${cursor[0]};${cursor[1]}H\x1b[?25h\x1b[?2026l`;
+    sys.tty.write(out);
+  }
+
+  ruler(textRows, lastShown) {
+    const b = this.buf, line = b.lines[b.cy], n = b.lines.length;
+    const col = b.cx + 1, v = this.rulerV ?? col;
+    const colText = line.length ? (v !== col ? `${col}-${v}` : `${col}`) : '0-1';
+    const where = b.top === 0 && lastShown >= n - 1 ? 'All' : b.top === 0 ? 'Top' : lastShown >= n - 1 ? 'Bot'
+      : `${Math.floor((b.top * 100) / Math.max(1, n - textRows))}%`;
+    return `${b.cy + 1},${colText}`.padEnd(14) + where;
+  }
+
+  intro(rows, cols) {
+    const lines = [
+      'VIM - Vi IMproved', '(the WebTerm version)', '',
+      'type  :q<Enter>        to exit         ',
+      'type  :help<Enter>     for help        ',
+      'type  i                to start typing ',
+    ];
+    const top = Math.max(1, Math.floor((rows - lines.length) / 2) - 1);
+    let out = '';
+    lines.forEach((l, k) => { out += `\x1b[${top + k};${Math.max(1, Math.floor((cols - l.length) / 2))}H\x1b[0m${l}`; });
+    return out;
+  }
+
+  drawPopup(rows, cols, textRows, width) {
+    const p = this.popup, b = this.buf;
+    const r = this.rowMap.findIndex((m) => m && m.l === p.l);
+    if (r < 0 || !p.items.length) return '';
+    const v = this.vcol(b.lines[p.l], p.c);
+    const row = r + (this.o.wrap ? Math.floor(v / width) : 0);
+    const col = Math.min(this.nuw + (this.o.wrap ? v % width : v - b.left), Math.max(0, cols - 10));
+    const max = Math.min(10, p.items.length);
+    const below = textRows - row - 1, above = row;
+    const n = Math.min(max, Math.max(below, above));
+    if (n <= 0) return '';
+    const first = clamp(p.sel - n + 1, 0, Math.max(0, p.items.length - n));
+    const w = Math.min(cols - col, Math.max(...p.items.slice(first, first + n).map((s) => s.length)) + 2);
+    const startRow = below >= n ? row + 1 : row - n;
+    let out = '';
+    for (let k = 0; k < n; k++) {
+      const i = first + k, item = (' ' + p.items[i]).slice(0, w).padEnd(w);
+      out += `\x1b[${startRow + k + 1};${col + 1}H${i === p.sel ? '\x1b[0;30;47m' : '\x1b[0;30;105m'}${item}\x1b[0m`;
+    }
+    return out;
+  }
+
+  /** Show lines over the screen, then wait for a key (Vim's "hit-enter" prompt). */
+  async more(lines) {
+    const sys = this.sys;
+    let i = 0;
+    for (;;) {
+      const rows = sys.tty.rows, cols = sys.tty.cols;
+      const page = lines.slice(i, i + rows - 1);
+      i += page.length;
+      const left = i < lines.length;
+      let out = '\x1b[?25l';
+      const start = rows - page.length;
+      page.forEach((l, k) => { out += `\x1b[${start + k};1H\x1b[0m${showCtrl(String(l)).slice(0, cols)}\x1b[K`; });
+      out += `\x1b[${rows};1H\x1b[0;32m${left ? '-- More --' : 'Press ENTER or type command to continue'}\x1b[0m\x1b[K\x1b[?25h`;
+      sys.tty.write(out);
+      if (this.pendQ.length) return;
+      const k = await this.rawKey(false);
+      if (left && (k === ' ' || k === CR || k === 'j' || k === 'f' || k === '<PageDown>')) continue;
+      if (k === ':') this.backQ.unshift(':');
+      return;
+    }
+  }
+
+  // ------------------------------------------------------------ normal mode
+
+  async normalCommand() {
+    const b = this.buf;
+    const before = { buf: b, lines: b.lines.slice(), cy: b.cy, cx: b.cx, id: b.id };
+    this.dirty = false;
+    this.depth++;
+    try {
+      await this.normalInner();
+    } finally {
+      this.depth--;
+      this.commit(before);
+    }
+  }
+
+  // one command = one step of undo
+  commit(before) {
+    const b = before.buf;
+    const dirty = this.dirty;
+    this.dirty = false;
+    if (!dirty || this.buf !== b) return;
+    b.undo.push(before);
+    if (b.undo.length > 1000) b.undo.shift();
+    b.redo = [];
+    b.id = b.nextId++;
+    b.marks['.'] = { l: b.cy, c: b.cx };
+  }
+
+  async normalInner(preset) {
+    this.isChange = false;
+    let count = preset?.count ?? 0, reg = preset?.reg ?? null;
+    this.showcmd = '';
+    this.dotRec = [];
+    let k = await this.key('n');
+    if (!preset) this.msg = '';
+    for (;;) {
+      if (k === '"') {
+        const r = await this.key();
+        if (!/^[a-zA-Z0-9"+*_\-.:/%]$/.test(r)) { this.beep(); return; }
+        reg = r;
+        this.showcmd += '"' + r;
+      } else if (/^[1-9]$/.test(k) || (k === '0' && count)) {
+        count = count * 10 + Number(k);
+        this.showcmd += k;
+      } else break;
+      k = await this.key('n');
+    }
+    this.dotRec = [k];
+    await this.command(k, count, reg);
+    if (this.isChange && this.dotRec) this.lastChange = { keys: this.dotRec, count, reg };
+    this.dotRec = null;
+    this.showcmd = '';
+  }
+
+  async command(k, count, reg) {
+    const b = this.buf, n = count || 1;
+    if (k.startsWith('<M:')) return this.mouse(k);
+    if (k.startsWith(PASTE)) {
+      this.isChange = true;
+      this.insertText(k.slice(1));
+      this.clampCursor(false);
+      return;
+    }
+    let key = k;
+    if (k === 'g' || k === 'z' || k === 'Z') { this.showcmd += k; key = k + await this.key(); }
+    const m = await this.motion(key, count, null);
+    if (m) return this.moveTo(m);
+    if (m === false) return this.beep();
+    switch (key) {
+      case ESC: return this.beep();
+      case ctrl('C'): return this.info('Type  :qa!  and press <Enter> to abandon all changes and exit Vim');
+      case ':': {
+        const init = count ? (count === 1 ? '.' : `.,.+${count - 1}`) : '';
+        const t = await this.readCmdline(':', { init });
+        if (t !== null) { this.lastEx = t; await this.ex(t); }
+        this.isChange = false;
+        return;
+      }
+      case '<F1>': return this.help('');
+      case 'i': case 'a': case 'I': case 'A': case 'o': case 'O': case 'gi': case 'gI': case '<Insert>':
+        return this.startInsert(key === '<Insert>' ? 'i' : key, n);
+      case 'R': return this.insert('R', n);
+      case 'v': case 'V': case 'gv': return this.visualMode(key, count);
+      case 'd': case 'c': case 'y': case '<': case '>': case '!': case 'g~': case 'gu': case 'gU': case 'g?':
+        return this.operator(key, count, reg);
+      case 'x': case '<Del>': return this.operator('d', count, reg, 'l');
+      case 'X': return this.operator('d', count, reg, 'h');
+      case 's': return this.operator('c', count, reg, 'l');
+      case 'S': return this.operator('c', count, reg, 'c');
+      case 'D': return this.operator('d', count, reg, '$');
+      case 'C': return this.operator('c', count, reg, '$');
+      case 'Y': return this.operator('y', count, reg, 'y');
+      case 'p': case 'P': case 'gp': case 'gP':
+        this.isChange = true;
+        return this.put(reg, key.endsWith('p'), count, key.startsWith('g'));
+      case 'u': return this.undo(n);
+      case ctrl('R'): return this.redo(n);
+      case '.': return this.repeat(count);
+      case 'J': case 'gJ': this.isChange = true; return this.join(b.cy, Math.max(2, n), key === 'J');
+      case 'r': return this.replaceChar(n);
+      case '~': this.isChange = true; return this.tilde(n);
+      case ctrl('A'): case ctrl('X'): this.isChange = true; return this.increment(key === ctrl('A') ? n : -n);
+      case 'm': {
+        const r = await this.key();
+        if (/^[a-zA-Z'`]$/.test(r)) b.marks[r === '`' ? "'" : r] = { l: b.cy, c: b.cx };
+        else this.beep();
+        return;
+      }
+      case 'q': return this.macroRecord();
+      case '@': return this.macroPlay(n);
+      case '&': this.isChange = true; return this.ex('s');
+      case 'ZZ': return this.ex('x');
+      case 'ZQ': return this.ex('q!');
+      case 'zz': case 'z.': case 'zt': case 'z\r': case 'zb': case 'z-': return this.scrollCursor(key, count);
+      case ctrl('E'): case ctrl('Y'): case ctrl('D'): case ctrl('U'): case ctrl('F'): case ctrl('B'):
+      case '<PageUp>': case '<PageDown>':
+        return this.scroll(key, count);
+      case ctrl('O'): return this.jump(-n);
+      case '\t': return this.jump(n);
+      case ctrl('G'): return this.fileInfo();
+      case ctrl('L'): return;
+      case ctrl('^'): return this.ex('e #');
+      case 'K': {
+        const w = this.wordUnderCursor();
+        if (!w) throw new VimError('E349: No identifier under cursor');
+        return this.shell(`man ${w.text}`);
+      }
+      case 'gf': {
+        const line = b.lines[b.cy];
+        let s = b.cx, e = b.cx;
+        while (s > 0 && /[\w./~-]/.test(line[s - 1])) s--;
+        while (e < line.length && /[\w./~-]/.test(line[e])) e++;
+        if (s === e) throw new VimError('E446: No file name under cursor');
+        return this.editCmd(line.slice(s, e), false);
+      }
+      default: return this.beep();
+    }
+  }
+
+  moveTo(m) {
+    const b = this.buf;
+    if (m.jump) this.setJump();
+    b.cy = m.l;
+    b.cx = m.vert ? this.colAt(b.lines[b.cy], b.want) : m.c;
+    this.clampCursor(false);
+    if (!m.vert) b.want = m.want ?? this.vcol(b.lines[b.cy], b.cx);
+  }
+
+  setJump() {
+    const b = this.buf, p = { l: b.cy, c: b.cx };
+    b.marks["'"] = p;
+    b.jumps = b.jumps.filter((j) => j.l !== p.l);
+    b.jumps.push(p);
+    if (b.jumps.length > 100) b.jumps.shift();
+    b.jumpi = b.jumps.length;
+  }
+
+  // CTRL-O (n < 0) and CTRL-I (n > 0): through the jump list
+  jump(n) {
+    const b = this.buf;
+    if (n < 0 && b.jumpi >= b.jumps.length) {
+      this.setJump();
+      b.jumpi = b.jumps.length - 1;
+    }
+    const i = b.jumpi + n;
+    if (i < 0 || i >= b.jumps.length) return this.beep();
+    b.jumpi = i;
+    const p = b.jumps[i];
+    b.cy = clamp(p.l, 0, b.lines.length - 1);
+    b.cx = p.c;
+    this.clampCursor(false);
+  }
+
+  getMark(r) {
+    const b = this.buf;
+    if (r === '`' || r === "'") return b.marks["'"] ?? { l: 0, c: 0 };
+    return b.marks[r] ?? null;
+  }
+
+  // ------------------------------------------------------------ motions
+
+  /** A motion -> { l, c, kind: excl | incl | line }, false if it fails, null if k is no motion. */
+  async motion(k, count, ctx) {
+    const b = this.buf, L = b.lines, n = count || 1, last = L.length - 1;
+    const op = ctx?.op;
+    const R = (l, c, kind = 'excl', extra) => ({ l, c, kind, ...extra });
+    switch (k) {
+      case 'h': case '<Left>': case BS: case '\b':
+        if (b.cx === 0) return false;
+        return R(b.cy, Math.max(0, b.cx - n));
+      case 'l': case '<Right>': case ' ': {
+        const len = L[b.cy].length;
+        if (op) return len ? R(b.cy, Math.min(len, b.cx + n)) : false;
+        if (b.cx >= len - 1) return false;
+        return R(b.cy, Math.min(len - 1, b.cx + n));
+      }
+      case 'j': case '<Down>': case ctrl('N'): case ctrl('J'): case 'gj':
+        if (b.cy >= last) return false;
+        return R(Math.min(last, b.cy + n), 0, 'line', { vert: true });
+      case 'k': case '<Up>': case ctrl('P'): case 'gk':
+        if (b.cy <= 0) return false;
+        return R(Math.max(0, b.cy - n), 0, 'line', { vert: true });
+      case '0': case '<Home>': case 'g0': return R(b.cy, 0);
+      case '^': return R(b.cy, this.firstNonBlank(b.cy));
+      case '$': case '<End>': case 'g$': {
+        const l = Math.min(last, b.cy + n - 1);
+        return R(l, Math.max(0, L[l].length - 1), 'incl', { want: Infinity });
+      }
+      case 'g_': {
+        const l = Math.min(last, b.cy + n - 1);
+        return R(l, Math.max(0, /[ \t]*$/.exec(L[l]).index - 1), 'incl');
+      }
+      case '|': return R(b.cy, Math.min(this.colAt(L[b.cy], n - 1), Math.max(0, L[b.cy].length - (op ? 0 : 1))));
+      case 'w': case 'W': case 'b': case 'B': case 'e': case 'E': case 'ge': case 'gE':
+        return this.wordMotion(k, n, op, ctx?.stop);
+      case 'f': case 'F': case 't': case 'T': {
+        const ch = await this.key();
+        if (ch === ESC || isNamed(ch)) return false;
+        this.lastFind = { k, ch };
+        return this.findChar(k, ch, n, false);
+      }
+      case ';': case ',': {
+        if (!this.lastFind) return false;
+        let { k: fk } = this.lastFind;
+        if (k === ',') fk = { f: 'F', F: 'f', t: 'T', T: 't' }[fk];
+        return this.findChar(fk, this.lastFind.ch, n, true);
+      }
+      case 'G': case 'gg': {
+        const l = count ? clamp(count - 1, 0, last) : k === 'G' ? last : 0;
+        return R(l, this.firstNonBlank(l), 'line', { jump: true });
+      }
+      case '}': case '{': return this.paraMotion(k === '}' ? 1 : -1, n);
+      case '%': {
+        if (count) {
+          const l = clamp(Math.floor((count * L.length + 99) / 100) - 1, 0, last);
+          return R(l, this.firstNonBlank(l), 'line', { jump: true });
+        }
+        const line = L[b.cy];
+        let c = b.cx;
+        while (c < line.length && !'()[]{}'.includes(line[c])) c++;
+        if (c >= line.length) return false;
+        const m = this.findMatch({ l: b.cy, c });
+        return m ? R(m.l, m.c, 'incl', { jump: true }) : false;
+      }
+      case 'H': case 'L': case 'M': {
+        const rows = this.textRows(), top = b.top, bottom = Math.min(last, top + rows - 1), so = this.so();
+        let l = k === 'H' ? Math.min(top + n - 1, bottom) : k === 'L' ? Math.max(bottom - n + 1, top) : Math.floor((top + bottom) / 2);
+        if (k === 'H' && top > 0) l = Math.max(l, top + so);
+        if (k === 'L' && bottom < last) l = Math.min(l, bottom - so);
+        return R(l, this.firstNonBlank(l), 'line', { jump: true });
+      }
+      case '+': case CR: case '-': {
+        const l = b.cy + (k === '-' ? -n : n);
+        if (l < 0 || l > last) return false;
+        return R(l, this.firstNonBlank(l), 'line');
+      }
+      case '_': { const l = Math.min(last, b.cy + n - 1); return R(l, this.firstNonBlank(l), 'line'); }
+      case 'n': case 'N': {
+        if (!this.lastSearch) throw new VimError('E35: No previous regular expression');
+        this.noh = false;
+        return this.searchMotion(this.lastSearch, k === 'n' ? this.searchDir : -this.searchDir, n);
+      }
+      case '*': case '#': case 'g*': case 'g#': {
+        const w = this.wordUnderCursor();
+        if (!w) throw new VimError('E348: No string under cursor');
+        const pat = k.length === 1 ? `\\<${escapeVim(w.text)}\\>` : escapeVim(w.text);
+        this.lastSearch = pat;
+        this.searchDir = k.endsWith('*') ? 1 : -1;
+        this.noh = false;
+        this.history['/'].push(pat);
+        if (!op) b.cx = w.s;
+        return this.searchMotion(pat, this.searchDir, n, { noSmartcase: true });
+      }
+      case '/': case '?': return this.searchPrompt(k === '/' ? 1 : -1, n);
+      case '`': case "'": {
+        const r = await this.key();
+        const p = this.getMark(r);
+        if (!p) throw new VimError('E20: Mark not set');
+        const l = clamp(p.l, 0, last);
+        return k === "'" ? R(l, this.firstNonBlank(l), 'line', { jump: true }) : R(l, Math.min(p.c, L[l].length), 'excl', { jump: true });
+      }
+    }
+    return null;
+  }
+
+  // the class of a character for the word motions: 0 blank (or end of line), 1 punctuation, 2 word
+  cls(p, big) {
+    const s = this.buf.lines[p.l];
+    if (p.c >= s.length) return 0;
+    const ch = s[p.c];
+    if (ch === ' ' || ch === '\t') return 0;
+    if (big) return 1;
+    return isWordChar(ch) ? 2 : 1;
+  }
+
+  // one character forward, the end of line counting as one: 0, 2 (onto the end of line), 1 (next line), -1 (end of file)
+  inc(p) {
+    const L = this.buf.lines, len = L[p.l].length;
+    if (p.c < len) { p.c++; return p.c < len ? 0 : 2; }
+    if (p.l < L.length - 1) { p.l++; p.c = 0; return 1; }
+    return -1;
+  }
+
+  dec(p) {
+    if (p.c > 0) { p.c--; return 0; }
+    if (p.l > 0) { p.l--; p.c = this.buf.lines[p.l].length; return 1; }
+    return -1;
+  }
+
+  // the word motions follow Vim's own algorithms (fwd_word, bck_word, end_word, bckend_word)
+  fwdWord(p, big, eol) {
+    const lastLine = p.l === this.buf.lines.length - 1;
+    const sclass = this.cls(p, big);
+    let i = this.inc(p);
+    if (i === -1 || (i >= 1 && lastLine)) return false;
+    if (i >= 1 && eol) return true;
+    if (sclass !== 0) {
+      while (this.cls(p, big) === sclass) {
+        i = this.inc(p);
+        if (i === -1 || (i >= 1 && eol)) return true;
+      }
+    }
+    while (this.cls(p, big) === 0) {
+      if (p.c === 0 && this.buf.lines[p.l].length === 0) break;
+      i = this.inc(p);
+      if (i === -1 || (i >= 1 && eol)) return true;
+    }
+    return true;
+  }
+
+  bckWord(p, big) {
+    if (this.dec(p) === -1) return false;
+    while (this.cls(p, big) === 0) {
+      if (p.c === 0 && this.buf.lines[p.l].length === 0) return true;
+      if (this.dec(p) === -1) return true;
+    }
+    const c = this.cls(p, big);
+    while (this.cls(p, big) === c) if (this.dec(p) === -1) return true;
+    this.inc(p);
+    return true;
+  }
+
+  endWord(p, big, stop) {
+    const sclass = this.cls(p, big);
+    if (this.inc(p) === -1) return false;
+    if (this.cls(p, big) === sclass && sclass !== 0) {
+      while (this.cls(p, big) === sclass) if (this.inc(p) === -1) return false;
+    } else if (!stop || sclass === 0) {
+      while (this.cls(p, big) === 0) if (this.inc(p) === -1) return false;
+      const c = this.cls(p, big);
+      while (this.cls(p, big) === c) if (this.inc(p) === -1) return false;
+    }
+    this.dec(p);
+    return true;
+  }
+
+  bckendWord(p, big) {
+    const sclass = this.cls(p, big);
+    if (this.dec(p) === -1) return false;
+    if (sclass !== 0) while (this.cls(p, big) === sclass) if (this.dec(p) === -1) return true;
+    while (this.cls(p, big) === 0) {
+      if (p.c === 0 && this.buf.lines[p.l].length === 0) break;
+      if (this.dec(p) === -1) return true;
+    }
+    return true;
+  }
+
+  wordMotion(k, n, op, stop) {
+    const b = this.buf, p = { l: b.cy, c: b.cx };
+    const big = k === 'W' || k === 'B' || k === 'E' || k === 'gE';
+    let ok = true;
+    for (let i = n; i > 0 && ok; i--) {
+      if (k === 'w' || k === 'W') ok = this.fwdWord(p, big, !!op && i === 1);
+      else if (k === 'b' || k === 'B') ok = this.bckWord(p, big);
+      else if (k === 'e' || k === 'E') ok = this.endWord(p, big, !!stop && i === n);
+      else ok = this.bckendWord(p, big);
+    }
+    if (!ok && !op && p.l === b.cy && p.c === b.cx) return false;
+    return { l: p.l, c: p.c, kind: /^g?[eE]$/.test(k) ? 'incl' : 'excl' };
+  }
+
+  findChar(k, ch, n, repeat) {
+    const b = this.buf, line = b.lines[b.cy], fwd = k === 'f' || k === 't';
+    let c = b.cx;
+    for (let i = 0; i < n; i++) {
+      let from = c;
+      if (repeat && i === 0 && (k === 't' || k === 'T')) from += fwd ? 1 : -1; // ; after t: go past the same character
+      if (!fwd && from - 1 < 0) return false;
+      const idx = fwd ? line.indexOf(ch, from + 1) : line.lastIndexOf(ch, from - 1);
+      if (idx < 0) return false;
+      c = idx;
+    }
+    if (k === 't') c--;
+    if (k === 'T') c++;
+    return { l: b.cy, c, kind: fwd ? 'incl' : 'excl' };
+  }
+
+  paraMotion(dir, n) {
+    const L = this.buf.lines, last = L.length - 1;
+    let l = this.buf.cy;
+    for (let k = 0; k < n; k++) {
+      let skipped = false;
+      for (let first = true; ; first = false) {
+        if (L[l].length) skipped = true;
+        if (!first && skipped && !L[l].length) break;
+        if (l + dir < 0 || l + dir > last) break;
+        l += dir;
+      }
+    }
+    if (l === last && dir > 0 && L[l].length) return { l, c: L[l].length - 1, kind: 'incl', jump: true };
+    return { l, c: 0, kind: 'excl', jump: true };
+  }
+
+  // scan the characters after (dir 1) or before (dir -1) pos until fn says yes
+  scan(pos, dir, fn, limit = Infinity) {
+    const L = this.buf.lines;
+    let { l, c } = pos;
+    for (let n = 0; n < limit; n++) {
+      c += dir;
+      while (c < 0 || c >= L[l].length) {
+        l += dir;
+        if (l < 0 || l >= L.length) return null;
+        c = dir > 0 ? 0 : L[l].length - 1;
+      }
+      if (fn(L[l][c])) return { l, c };
+    }
+    return null;
+  }
+
+  findMatch(pos, limit) {
+    const pairs = { '(': ')', '[': ']', '{': '}', ')': '(', ']': '[', '}': '{' };
+    const ch = this.buf.lines[pos.l][pos.c], other = pairs[ch];
+    if (!other) return null;
+    let depth = 0;
+    return this.scan(pos, '([{'.includes(ch) ? 1 : -1, (x) => {
+      if (x === ch) depth++;
+      else if (x === other) { if (depth === 0) return true; depth--; }
+      return false;
+    }, limit);
+  }
+
+  wordUnderCursor() {
+    const b = this.buf, s = b.lines[b.cy];
+    let i = b.cx;
+    while (i < s.length && !isWordChar(s[i])) i++;
+    if (i >= s.length) return null;
+    let st = i, en = i;
+    while (st > 0 && isWordChar(s[st - 1])) st--;
+    while (en < s.length && isWordChar(s[en])) en++;
+    return { s: st, text: s.slice(st, en) };
+  }
+
+  // ------------------------------------------------------------ operators
+
+  async operator(op, count, reg, forced = null) {
+    const b = this.buf;
+    this.showcmd += op;
+    let k, n2 = 0;
+    if (forced) k = forced;
+    else {
+      k = await this.key('o');
+      while (/^[1-9]$/.test(k) || (k === '0' && n2)) { n2 = n2 * 10 + Number(k); this.showcmd += k; k = await this.key('o'); }
+    }
+    const cnt = count || n2 ? (count || 1) * (n2 || 1) : 0;
+    const n = cnt || 1;
+    let mk = k;
+    if (k === 'g') mk = 'g' + await this.key();
+    if (k === ESC || k === ctrl('C')) return;
+    let r;
+    if (mk === op || (op.length === 2 && mk === op[1])) {
+      // dd, cc, yy, >>, guu...: whole lines
+      if (b.cy + n - 1 > b.lines.length - 1 && n > 1 && b.cy === b.lines.length - 1) return this.beep();
+      r = { s: { l: b.cy, c: 0 }, e: { l: Math.min(b.lines.length - 1, b.cy + n - 1), c: 0 }, line: true };
+    } else if (mk === 'i' || mk === 'a') {
+      r = this.textObject(mk === 'i', await this.key(), n);
+      if (!r) return this.beep();
+    } else {
+      let key = mk, stop = false;
+      // cw changes the word but not the blank after it (like ce)
+      if (op === 'c' && (mk === 'w' || mk === 'W') && this.cls({ l: b.cy, c: b.cx }, false) !== 0) {
+        key = mk === 'w' ? 'e' : 'E';
+        stop = true;
+      }
+      const m = await this.motion(key, cnt, { op, stop });
+      if (!m) return this.beep();
+      if (m.jump) this.setJump();
+      r = this.motionRange(m);
+    }
+    return this.applyOp(op, r, reg);
+  }
+
+  motionRange(m) {
+    const b = this.buf, L = b.lines;
+    let s = { l: b.cy, c: b.cx }, e = { l: m.l, c: m.c };
+    if (m.kind === 'line') {
+      return { s: { l: Math.min(s.l, e.l), c: 0 }, e: { l: Math.max(s.l, e.l), c: 0 }, line: true };
+    }
+    if (e.l < s.l || (e.l === s.l && e.c < s.c)) [s, e] = [e, s];
+    if (m.kind === 'incl') e = { l: e.l, c: Math.min(L[e.l].length, e.c + 1) };
+    else if (e.c === 0 && e.l > s.l) {
+      // Vim's rule: an exclusive motion that ends at the start of a line stops at the end of
+      // the line before, and covers whole lines if it started in the indentation
+      if (/^[ \t]*$/.test(L[s.l].slice(0, s.c))) return { s: { l: s.l, c: 0 }, e: { l: e.l - 1, c: 0 }, line: true };
+      e = { l: e.l - 1, c: L[e.l - 1].length };
+    }
+    return { s, e, line: false };
+  }
+
+  async applyOp(op, r, reg) {
+    const b = this.buf, L = b.lines;
+    const nl = r.e.l - r.s.l + 1;
+    switch (op) {
+      case 'y':
+        this.setReg(reg, this.getText(r), false);
+        if (r.line) { if (r.s.l < b.cy) b.cy = r.s.l; } else { b.cy = r.s.l; b.cx = r.s.c; }
+        if (r.line && nl > 2) this.info(`${nl} lines yanked`);
+        this.clampCursor(false);
+        return;
+      case 'd':
+        this.isChange = true;
+        this.setReg(reg, this.getText(r), true);
+        this.deleteRange(r);
+        if (r.line) {
+          b.cy = Math.min(r.s.l, b.lines.length - 1);
+          b.cx = this.firstNonBlank(b.cy);
+          if (nl > 2) this.info(`${nl} fewer lines`);
+        } else { b.cy = r.s.l; b.cx = r.s.c; }
+        this.clampCursor(false);
+        b.want = this.vcol(b.lines[b.cy], b.cx);
+        return;
+      case 'c': {
+        this.isChange = true;
+        this.setReg(reg, this.getText(r), true);
+        if (r.line) {
+          // (inside a block, ci{: the indentation of a new line after the {)
+          const prev = r.block ? L[r.s.l - 1] : null;
+          const indent = !this.opt('autoindent') ? '' : prev !== undefined && prev !== null
+            ? this.smartIndent(prev, /^[ \t]*/.exec(prev)[0]) : /^[ \t]*/.exec(L[r.s.l])[0];
+          this.splice(r.s.l, nl, [indent]);
+          b.cy = r.s.l;
+          b.cx = indent.length;
+        } else {
+          this.deleteRange(r);
+          b.cy = r.s.l;
+          b.cx = r.s.c;
+        }
+        return this.insert('c', 1);
+      }
+      case '<': case '>':
+        this.isChange = true;
+        this.shift(r.s.l, r.e.l, op === '>' ? 1 : -1, 1);
+        b.cy = r.s.l;
+        b.cx = this.firstNonBlank(b.cy);
+        return;
+      case 'g~': case 'gu': case 'gU': case 'g?': {
+        this.isChange = true;
+        const f = {
+          'g~': (s) => [...s].map((c) => (c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase())).join(''),
+          gu: (s) => s.toLowerCase(),
+          gU: (s) => s.toUpperCase(),
+          'g?': (s) => s.replace(/[a-z]/gi, (c) => String.fromCharCode((c <= 'Z' ? 65 : 97) + ((c.charCodeAt(0) - (c <= 'Z' ? 65 : 97) + 13) % 26))),
+        }[op];
+        this.mapRange(r, f);
+        b.cy = r.s.l;
+        if (!r.line) b.cx = r.s.c;
+        this.clampCursor(false);
+        return;
+      }
+      case '!': {
+        b.cy = r.s.l;
+        const t = await this.readCmdline(':', { init: (r.s.l === r.e.l ? '.' : `.,.+${r.e.l - r.s.l}`) + '!' });
+        if (t !== null) { this.lastEx = t; await this.ex(t); }
+        return;
+      }
+    }
+  }
+
+  // ------------------------------------------------------------ text objects
+
+  textObject(inner, t, n) {
+    switch (t) {
+      case 'w': return this.wordObject(inner, false, n);
+      case 'W': return this.wordObject(inner, true, n);
+      case 'p': return this.paraObject(inner, n);
+      case '"': case "'": case '`': return this.quoteObject(inner, t);
+      case '(': case ')': case 'b': return this.blockObject(inner, '(', ')', n);
+      case '[': case ']': return this.blockObject(inner, '[', ']', n);
+      case '{': case '}': case 'B': return this.blockObject(inner, '{', '}', n);
+      case '<': case '>': return this.blockObject(inner, '<', '>', n);
+    }
+    return null;
+  }
+
+  wordObject(inner, big, n) {
+    const b = this.buf, l = b.cy, s = b.lines[l];
+    if (!s.length) return { s: { l, c: 0 }, e: { l, c: 0 }, line: false };
+    const cl = (i) => (i >= s.length ? -1 : this.cls({ l, c: i }, big));
+    const run = (i) => { const c = cl(i); while (i + 1 < s.length && cl(i + 1) === c) i++; return i; };
+    let st = Math.min(b.cx, s.length - 1), en;
+    const c0 = cl(st);
+    while (st > 0 && cl(st - 1) === c0) st--;
+    en = run(st);
+    for (let k = 0; k < n; k++) {
+      if (k > 0) { if (en + 1 >= s.length) break; en = run(en + 1); }
+      if (!inner) {
+        if (cl(en) === 0) { if (en + 1 < s.length) en = run(en + 1); }
+        else if (en + 1 < s.length && cl(en + 1) === 0) en = run(en + 1);
+        else if (k === 0) while (st > 0 && cl(st - 1) === 0) st--;
+      }
+    }
+    return { s: { l, c: st }, e: { l, c: en + 1 }, line: false };
+  }
+
+  paraObject(inner, n) {
+    const L = this.buf.lines, last = L.length - 1;
+    const blank = (i) => /^\s*$/.test(L[i]);
+    let s = this.buf.cy, e = s;
+    const t = blank(s);
+    while (s > 0 && blank(s - 1) === t) s--;
+    for (let k = 0; k < n; k++) {
+      if (k > 0) { if (e >= last) break; e++; }
+      const tt = blank(e);
+      while (e < last && blank(e + 1) === tt) e++;
+      if (!inner) {
+        if (e < last) { const t2 = blank(e + 1); e++; while (e < last && blank(e + 1) === t2) e++; }
+        else if (!tt) while (s > 0 && blank(s - 1)) s--;
+      }
+    }
+    return { s: { l: s, c: 0 }, e: { l: e, c: 0 }, line: true };
+  }
+
+  quoteObject(inner, q) {
+    const b = this.buf, l = b.cy, s = b.lines[l], c = b.cx;
+    const qs = [];
+    for (let i = 0; i < s.length; i++) if (s[i] === q && (i === 0 || s[i - 1] !== '\\')) qs.push(i);
+    let a = -1, z = -1;
+    const idx = qs.indexOf(c);
+    if (idx >= 0) { if (idx % 2 === 0) { a = qs[idx]; z = qs[idx + 1] ?? -1; } else { a = qs[idx - 1]; z = qs[idx]; } }
+    else {
+      for (let k = 0; k + 1 < qs.length; k += 2) if (qs[k] < c && c < qs[k + 1]) { a = qs[k]; z = qs[k + 1]; break; }
+      if (a < 0) { const k = qs.findIndex((x) => x > c); if (k >= 0 && k + 1 < qs.length) { a = qs[k]; z = qs[k + 1]; } }
+    }
+    if (a < 0 || z < 0) return null;
+    if (inner) return { s: { l, c: a + 1 }, e: { l, c: z }, line: false };
+    let st = a, en = z + 1;
+    if (/[ \t]/.test(s[en] ?? '')) while (/[ \t]/.test(s[en] ?? '')) en++;
+    else while (st > 0 && /[ \t]/.test(s[st - 1])) st--;
+    return { s: { l, c: st }, e: { l, c: en }, line: false };
+  }
+
+  blockObject(inner, open, close, n) {
+    const b = this.buf, L = b.lines;
+    const pos = { l: b.cy, c: b.cx };
+    const before = (p) => {
+      let depth = 0;
+      return this.scan(p, -1, (x) => {
+        if (x === close) depth++;
+        else if (x === open) { if (depth === 0) return true; depth--; }
+        return false;
+      });
+    };
+    const ch = L[pos.l][pos.c];
+    let start = ch === open ? pos : ch === close ? this.matchOf(pos, open, close, -1) : before(pos);
+    for (let i = 1; i < n && start; i++) start = before(start);
+    if (!start) return null;
+    const end = this.matchOf(start, open, close, 1);
+    if (!end) return null;
+    if (!inner) return { s: start, e: { l: end.l, c: end.c + 1 }, line: false };
+    let s = { l: start.l, c: start.c + 1 }, e = { ...end };
+    if (s.c >= L[s.l].length && s.l < e.l) s = { l: s.l + 1, c: 0 };
+    if (e.l > s.l && /^[ \t]*$/.test(L[e.l].slice(0, e.c))) {
+      if (s.c === 0) return { s: { l: s.l, c: 0 }, e: { l: e.l - 1, c: 0 }, line: true, block: true };
+      e = { l: e.l - 1, c: L[e.l - 1].length };
+    }
+    return { s, e, line: false };
+  }
+
+  matchOf(pos, open, close, dir) {
+    let depth = 0;
+    const me = dir > 0 ? open : close, other = dir > 0 ? close : open;
+    return this.scan(pos, dir, (x) => {
+      if (x === me) depth++;
+      else if (x === other) { if (depth === 0) return true; depth--; }
+      return false;
+    });
+  }
+
+  // ------------------------------------------------------------ registers, put, undo
+
+  setReg(name, val, del) {
+    if (name === '_') return;
+    if (name && /[A-Z]/.test(name)) {
+      name = name.toLowerCase();
+      const old = this.regs[name];
+      if (old) {
+        if (old.line || val.line) val = { lines: [...old.lines, ...val.lines], line: true };
+        else val = { lines: [...old.lines.slice(0, -1), old.lines.at(-1) + val.lines[0], ...val.lines.slice(1)], line: false };
+      }
+    }
+    if (name && name !== '"') {
+      this.regs[name] = val;
+      if (name === '+' || name === '*') this.toClipboard(val);
+    } else {
+      if (del) {
+        if (val.line || val.lines.length > 1) {
+          for (let i = 9; i > 1; i--) this.regs[i] = this.regs[i - 1];
+          this.regs[1] = val;
+        } else this.regs['-'] = val;
+      } else this.regs[0] = val;
+      if (/unnamed/.test(this.o.clipboard)) this.toClipboard(val);
+    }
+    this.regs['"'] = val;
+  }
+
+  toClipboard(val) {
+    const t = val.lines.join('\n') + (val.line ? '\n' : '');
+    try { navigator.clipboard?.writeText(t).catch(() => {}); } catch { /* no clipboard */ }
+  }
+
+  async getReg(name) {
+    const b = this.buf;
+    const text = (t) => ({ lines: [t], line: false });
+    if (!name || name === '"') return this.regs['"'];
+    if (name === '+' || name === '*') {
+      try {
+        const t = await Promise.race([navigator.clipboard.readText(), new Promise((_, no) => setTimeout(no, 1500))]);
+        if (typeof t === 'string' && t) {
+          const line = t.endsWith('\n');
+          return { lines: (line ? t.slice(0, -1) : t).split('\n'), line };
+        }
+      } catch { /* not allowed: what was copied in vim */ }
+      return this.regs[name];
+    }
+    if (name === ':') return this.lastEx ? text(this.lastEx) : null;
+    if (name === '/') return this.lastSearch ? text(this.lastSearch) : null;
+    if (name === '%') return b.name ? text(b.name) : null;
+    return this.regs[name.toLowerCase()];
+  }
+
+  async put(reg, after, count, gp) {
+    const v = await this.getReg(reg);
+    if (!v) throw new VimError(`E353: Nothing in register ${reg ?? '"'}`);
+    const b = this.buf, n = count || 1;
+    if (v.line) {
+      const lines = [];
+      for (let i = 0; i < n; i++) lines.push(...v.lines);
+      const at = after ? b.cy + 1 : b.cy;
+      this.splice(at, 0, lines);
+      if (gp) { b.cy = Math.min(at + lines.length, b.lines.length - 1); b.cx = 0; }
+      else { b.cy = at; b.cx = this.firstNonBlank(at); }
+      if (lines.length > 2) this.info(`${lines.length} more lines`);
+    } else {
+      const text = v.lines.join('\n').repeat(n);
+      const line = b.lines[b.cy];
+      const col = after && line.length ? b.cx + 1 : b.cx;
+      const parts = text.split('\n');
+      if (parts.length === 1) {
+        this.set(b.cy, line.slice(0, col) + text + line.slice(col));
+        b.cx = gp ? col + text.length : col + text.length - 1;
+      } else {
+        const ins = [line.slice(0, col) + parts[0], ...parts.slice(1, -1), parts.at(-1) + line.slice(col)];
+        this.splice(b.cy, 1, ins);
+        if (gp) { b.cy += ins.length - 1; b.cx = parts.at(-1).length; } else b.cx = col;
+      }
+    }
+    this.clampCursor(false);
+  }
+
+  undo(n) {
+    const b = this.buf;
+    let k = 0;
+    for (; k < n && b.undo.length; k++) {
+      const s = b.undo.pop();
+      b.redo.push({ buf: b, lines: b.lines, cy: b.cy, cx: b.cx, id: b.id });
+      b.lines = s.lines; b.cy = s.cy; b.cx = s.cx; b.id = s.id;
+    }
+    if (!k) return this.info('Already at oldest change');
+    this.clampCursor(false);
+    this.info(`${k} change${k > 1 ? 's' : ''}; before #${b.undo.length + 1}`);
+  }
+
+  redo(n) {
+    const b = this.buf;
+    let k = 0;
+    for (; k < n && b.redo.length; k++) {
+      const s = b.redo.pop();
+      b.undo.push({ buf: b, lines: b.lines, cy: b.cy, cx: b.cx, id: b.id });
+      b.lines = s.lines; b.cy = s.cy; b.cx = s.cx; b.id = s.id;
+    }
+    if (!k) return this.info('Already at newest change');
+    this.clampCursor(false);
+    this.info(`${k} change${k > 1 ? 's' : ''}; after #${b.undo.length}`);
+  }
+
+  async repeat(count) {
+    const lc = this.lastChange;
+    if (!lc?.keys) return;
+    this.pendQ.unshift(...lc.keys);
+    await this.normalInner({ count: count || lc.count, reg: lc.reg });
+    this.isChange = false;
+  }
+
+  join(a, n, spaces) {
+    const b = this.buf, L = b.lines;
+    const z = Math.min(L.length - 1, a + n - 1);
+    if (z <= a) return this.beep();
+    let s = L[a], col = 0;
+    for (let l = a + 1; l <= z; l++) {
+      let t = L[l];
+      if (spaces) {
+        t = t.replace(/^[ \t]+/, '');
+        if (t.length && s.length && !/[ \t]$/.test(s) && t[0] !== ')') { s += ' '; col = s.length - 1; }
+        else col = s.length;
+      } else col = s.length;
+      s += t;
+    }
+    this.set(a, s);
+    this.splice(a + 1, z - a);
+    b.cy = a;
+    b.cx = col;
+    this.clampCursor(false);
+  }
+
+  async replaceChar(n) {
+    const b = this.buf;
+    let ch = await this.key();
+    if (ch === ESC || ch === ctrl('C') || isNamed(ch)) return;
+    if (ch === ctrl('V')) ch = await this.key();
+    const line = b.lines[b.cy];
+    if (b.cx + n > line.length) return this.beep();
+    this.isChange = true;
+    if (ch === CR) {
+      this.splice(b.cy, 1, [line.slice(0, b.cx), line.slice(b.cx + n)]);
+      b.cy++;
+      b.cx = 0;
+      return;
+    }
+    this.set(b.cy, line.slice(0, b.cx) + ch.repeat(n) + line.slice(b.cx + n));
+    b.cx += n - 1;
+  }
+
+  tilde(n) {
+    const b = this.buf, line = b.lines[b.cy];
+    if (!line.length) return this.beep();
+    const e = Math.min(line.length, b.cx + n);
+    const swapped = [...line.slice(b.cx, e)].map((c) => (c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase())).join('');
+    this.set(b.cy, line.slice(0, b.cx) + swapped + line.slice(e));
+    b.cx = Math.min(line.length - 1, e);
+  }
+
+  increment(delta) {
+    const b = this.buf, line = b.lines[b.cy];
+    const re = /0[xX][0-9a-fA-F]+|-?\d+/g;
+    let m;
+    while ((m = re.exec(line)) && m.index + m[0].length <= b.cx) { /* the first number not before the cursor */ }
+    if (!m) return this.beep();
+    let text = m[0], start = m.index, val;
+    if (/^0[xX]/.test(text)) {
+      const digits = text.slice(2);
+      let v = BigInt('0x' + digits) + BigInt(delta);
+      if (v < 0n) v = 0n;
+      let s = v.toString(16);
+      if (/[A-F]/.test(digits)) s = s.toUpperCase();
+      val = text.slice(0, 2) + s.padStart(digits.length, '0');
+    } else {
+      if (text.startsWith('-') && start > 0 && /\w/.test(line[start - 1])) { text = text.slice(1); start++; }
+      const digits = text.replace('-', '');
+      const v = BigInt(text) + BigInt(delta);
+      let s = (v < 0n ? -v : v).toString();
+      if (digits.length > 1 && digits[0] === '0') s = s.padStart(digits.length, '0');
+      val = (v < 0n ? '-' : '') + s;
+    }
+    this.set(b.cy, line.slice(0, start) + val + line.slice(start + text.length));
+    b.cx = start + val.length - 1;
+  }
+
+  async macroRecord() {
+    if (this.recording) {
+      const keys = this.recBuf.slice(0, -1); // without the q that stops
+      const name = this.recording;
+      const all = [...(this.recAppend ? this.regs[name]?.keys ?? [] : []), ...keys];
+      this.regs[name] = { lines: [keysText(all)], line: false, keys: all };
+      this.recording = null;
+      this.recBuf = null;
+      return;
+    }
+    const r = await this.key();
+    if (!/^[a-zA-Z0-9"]$/.test(r)) return this.beep();
+    this.recording = r.toLowerCase();
+    this.recAppend = /[A-Z]/.test(r);
+    this.recBuf = [];
+  }
+
+  async macroPlay(n) {
+    let r = await this.key();
+    if (r === '@') {
+      r = this.lastMacro;
+      if (!r) throw new VimError('E748: No previously used register');
+    }
+    if (r === ':') {
+      if (!this.lastEx) throw new VimError('E30: No previous command line');
+      for (let i = 0; i < n; i++) await this.ex(this.lastEx);
+      return;
+    }
+    this.lastMacro = r;
+    const v = this.regs[r.toLowerCase()];
+    if (!v) return this.beep();
+    const keys = v.keys ?? textKeys(v.lines.join('\n') + (v.line ? '\n' : ''));
+    const all = [];
+    for (let i = 0; i < n; i++) all.push(...keys);
+    this.pendQ.unshift(...all);
+  }
+
+  // ------------------------------------------------------------ scrolling
+
+  scroll(k, count) {
+    const b = this.buf, rows = this.textRows(), last = b.lines.length - 1, so = this.so();
+    const half = count || Math.max(1, Math.floor(rows / 2));
+    const page = Math.max(1, rows - 2) * (count || 1);
+    let keepCol = false;
+    switch (k) {
+      case ctrl('E'): b.top = Math.min(last, b.top + (count || 1)); keepCol = true; break;
+      case ctrl('Y'): b.top = Math.max(0, b.top - (count || 1)); keepCol = true; break;
+      case ctrl('D'):
+        if (b.cy === last) return this.beep();
+        b.top = clamp(b.top + half, 0, Math.max(0, last - rows + 1));
+        b.cy = Math.min(last, b.cy + half);
+        break;
+      case ctrl('U'):
+        if (b.cy === 0) return this.beep();
+        b.top = Math.max(0, b.top - half);
+        b.cy = Math.max(0, b.cy - half);
+        break;
+      case ctrl('F'): case '<PageDown>':
+        b.top = Math.min(last, b.top + page);
+        b.cy = Math.max(b.cy, Math.min(last, b.top + so));
+        break;
+      default:
+        b.top = Math.max(0, b.top - page);
+        b.cy = Math.min(b.cy, Math.max(0, b.top + rows - 1 - so));
+    }
+    // the cursor stays in the window (instead of the window going back to the cursor)
+    if (b.top > 0 && b.cy < b.top + so) b.cy = Math.min(last, b.top + so);
+    if (b.cy > b.top + rows - 1 - so) b.cy = Math.max(0, b.top + rows - 1 - so);
+    b.cx = keepCol ? this.colAt(b.lines[b.cy], b.want) : this.firstNonBlank(b.cy);
+    this.clampCursor();
+  }
+
+  scrollCursor(k, count) {
+    const b = this.buf, rows = this.textRows();
+    if (count) b.cy = clamp(count - 1, 0, b.lines.length - 1);
+    if (k === 'zt' || k === 'z\r') b.top = Math.max(0, b.cy - this.so());
+    else if (k === 'zb' || k === 'z-') b.top = Math.max(0, b.cy - rows + 1 + this.so());
+    else b.top = Math.max(0, b.cy - Math.floor(rows / 2));
+    if (k === 'z\r' || k === 'z.' || k === 'z-') b.cx = this.firstNonBlank(b.cy);
+  }
+
+  mouse(k) {
+    const [, btn, x, y, press] = /^<M:(\d+):(\d+):(\d+):(\d)>$/.exec(k).map(Number);
+    const b = this.buf;
+    if (btn === 64 || btn === 65) {
+      const rows = this.textRows(), so = this.so();
+      b.top = clamp(b.top + (btn === 64 ? -3 : 3), 0, b.lines.length - 1);
+      if (b.cy < b.top + so) b.cy = Math.min(b.lines.length - 1, b.top + so);
+      if (b.cy > b.top + rows - 1 - so) b.cy = Math.max(0, b.top + rows - 1 - so);
+      b.cx = this.colAt(b.lines[b.cy], b.want);
+      this.clampCursor();
+      return;
+    }
+    if (btn === 0 && press) {
+      const m = this.rowMap?.[y - 1];
+      if (!m) return;
+      b.cy = m.l;
+      b.cx = this.colAt(b.lines[m.l], m.from + Math.max(0, x - 1 - (this.nuw ?? 0)));
+      this.clampCursor();
+      b.want = this.vcol(b.lines[b.cy], b.cx);
+    }
+  }
+
+  fileInfo() {
+    const b = this.buf, n = b.lines.length;
+    this.info(`"${b.name || '[No Name]'}"${this.modified() ? ' [Modified]' : ''}${b.help ? ' [readonly]' : ''} ${n} line${n > 1 ? 's' : ''} --${Math.floor(((b.cy + 1) * 100) / n)}%--`);
+  }
+
+  // ------------------------------------------------------------ insert mode
+
+  async startInsert(k, n) {
+    const b = this.buf, line = b.lines[b.cy];
+    switch (k) {
+      case 'a': if (line.length) b.cx++; break;
+      case 'A': b.cx = line.length; break;
+      case 'I': b.cx = /^[ \t]*/.exec(line)[0].length; break;
+      case 'gI': b.cx = 0; break;
+      case 'o': case 'O': this.openLine(k === 'o'); break;
+      case 'gi': {
+        const p = b.marks['^'];
+        if (p) { b.cy = clamp(p.l, 0, b.lines.length - 1); b.cx = clamp(p.c, 0, b.lines[b.cy].length); }
+        break;
+      }
+    }
+    return this.insert(k, n);
+  }
+
+  openLine(below) {
+    const b = this.buf, line = b.lines[b.cy];
+    let indent = '';
+    if (this.opt('autoindent')) {
+      indent = /^[ \t]*/.exec(line)[0];
+      if (below) indent = this.smartIndent(line, indent);
+    }
+    const at = below ? b.cy + 1 : b.cy;
+    this.splice(at, 0, [indent]);
+    b.cy = at;
+    b.cx = indent.length;
+    this.ai = indent ? at : null;
+  }
+
+  // the indentation of a new line after `prev`, like Vim's indent plugins (in a simple way)
+  smartIndent(prev, indent) {
+    const ft = this.opt('filetype'), t = prev.replace(/\s+$/, '');
+    if (ft === 'python') {
+      if (/:\s*(#.*)?$/.test(t) && !/^\s*#/.test(t)) return this.addIndent(indent, 1);
+      if (/^\s*(return|pass|break|continue|raise)\b/.test(t)) return this.addIndent(indent, -1);
+    } else if (/^(c|javascript|json|wat)$/.test(ft)) {
+      if (/[{[(]$/.test(t)) return this.addIndent(indent, 1);
+    } else if (ft === 'sh') {
+      if (/(\bthen|\bdo|\belse|\{)$/.test(t)) return this.addIndent(indent, 1);
+    }
+    return indent;
+  }
+
+  async insert(kind, n = 1) {
+    const b = this.buf;
+    this.isChange = true;
+    this.mode = kind === 'R' ? 'replace' : 'insert';
+    this.setCursorShape();
+    const keys = [];
+    this.repl = [];
+    this.compl = null;
+    try {
+      for (;;) {
+        const k = await this.key('i');
+        if (k === ESC || k === ctrl('C')) break;
+        if (k !== ctrl('N') && k !== ctrl('P')) this.msg = '';
+        if (k === ctrl('O')) {
+          // one command of normal mode, then back to insert mode
+          const save = { rec: this.dotRec, ch: this.isChange, mode: this.mode };
+          const atEnd = b.cx > 0 && b.cx === b.lines[b.cy].length;
+          this.mode = 'insert-normal';
+          this.setCursorShape();
+          try { await this.normalInner(); } finally {
+            this.dotRec = save.rec;
+            this.isChange = save.ch;
+            this.mode = save.mode;
+            this.setCursorShape();
+          }
+          if (atEnd && this.buf === b && b.cx === b.lines[b.cy].length - 1) b.cx++;
+          continue;
+        }
+        keys.push(k);
+        await this.insKey(k);
+      }
+      for (let i = 1; i < n && keys.length; i++) {
+        if (kind === 'o' || kind === 'O') this.openLine(true);
+        for (const k of keys) await this.insKey(k);
+      }
+    } finally {
+      if (this.ai !== null && this.ai === b.cy && /^[ \t]+$/.test(b.lines[b.cy] ?? '')) {
+        this.set(b.cy, ''); // an indentation nothing was typed after goes away
+        b.cx = 0;
+      }
+      this.ai = null;
+      b.marks['^'] = { l: b.cy, c: b.cx };
+      const typed = keys.filter((k) => printable(k) || k === CR || k.startsWith(PASTE))
+        .map((k) => (k === CR ? '\n' : k.startsWith(PASTE) ? k.slice(1) : k)).join('');
+      if (typed) this.regs['.'] = { lines: typed.split('\n'), line: false };
+      this.mode = 'normal';
+      this.popup = null;
+      this.compl = null;
+      if (b.cx > 0) b.cx--;
+      this.clampCursor(false);
+      b.want = this.vcol(b.lines[b.cy], b.cx);
+      this.setCursorShape();
+    }
+  }
+
+  async insKey(k) {
+    const b = this.buf;
+    if (k !== ctrl('N') && k !== ctrl('P')) { this.compl = null; this.popup = null; }
+    if (k.startsWith(PASTE)) return this.insertText(k.slice(1));
+    if (k.startsWith('<M:')) return this.mouse(k);
+    const line = b.lines[b.cy];
+    switch (k) {
+      case CR: case '\n': return this.newline();
+      case BS: case '\b': return this.backspace();
+      case '<Del>':
+        if (b.cx < line.length) this.set(b.cy, line.slice(0, b.cx) + line.slice(b.cx + 1));
+        else if (b.cy < b.lines.length - 1) this.splice(b.cy, 2, [line + b.lines[b.cy + 1]]);
+        return;
+      case ctrl('W'): return this.deleteWordBefore();
+      case ctrl('U'): {
+        const fnb = /^[ \t]*/.exec(line)[0].length;
+        const to = b.cx > fnb ? fnb : 0;
+        this.set(b.cy, line.slice(0, to) + line.slice(b.cx));
+        b.cx = to;
+        return;
+      }
+      case '\t': return this.tab();
+      case ctrl('T'): case ctrl('D'):
+        this.shift(b.cy, b.cy, k === ctrl('T') ? 1 : -1, 1);
+        b.cx = Math.max(0, b.cx + b.lines[b.cy].length - line.length);
+        return;
+      case ctrl('R'): {
+        const v = await this.getReg(await this.key());
+        if (v) this.insertText(v.lines.join('\n') + (v.line ? '\n' : ''));
+        return;
+      }
+      case ctrl('V'): {
+        const c = await this.key();
+        if (!isNamed(c)) this.typeChar(c);
+        return;
+      }
+      case ctrl('N'): case ctrl('P'): return this.complete(k === ctrl('N') ? 1 : -1);
+      case '<Left>': if (b.cx > 0) b.cx--; return;
+      case '<Right>': if (b.cx < line.length) b.cx++; return;
+      case '<Up>': case '<Down>': {
+        const v = this.vcol(line, b.cx);
+        b.cy = clamp(b.cy + (k === '<Up>' ? -1 : 1), 0, b.lines.length - 1);
+        b.cx = this.colAt(b.lines[b.cy], v);
+        return;
+      }
+      case '<Home>': b.cx = 0; return;
+      case '<End>': b.cx = line.length; return;
+      case '<PageUp>': case '<PageDown>': return this.scroll(k, 0);
+      case '<Insert>':
+        this.mode = this.mode === 'insert' ? 'replace' : 'insert';
+        this.setCursorShape();
+        return;
+      default:
+        if (printable(k)) this.typeChar(k);
+    }
+  }
+
+  typeChar(ch) {
+    const b = this.buf, line = b.lines[b.cy];
+    this.ai = null;
+    if (this.mode === 'replace' && b.cx < line.length) {
+      this.repl.push({ l: b.cy, c: b.cx, ch: line[b.cx] });
+      this.set(b.cy, line.slice(0, b.cx) + ch + line.slice(b.cx + 1));
+    } else {
+      if (this.mode === 'replace') this.repl.push({ l: b.cy, c: b.cx, ch: null });
+      this.set(b.cy, line.slice(0, b.cx) + ch + line.slice(b.cx));
+    }
+    b.cx += ch.length;
+    this.electric(ch);
+  }
+
+  // reindent the line when its closing bracket (or Python's else:) is typed
+  electric(ch) {
+    const b = this.buf, ft = this.opt('filetype'), line = b.lines[b.cy];
+    if ('}])'.includes(ch) && /^(c|javascript|json)$/.test(ft) && /^[ \t]*[}\])]$/.test(line)) {
+      const m = this.findMatch({ l: b.cy, c: b.cx - 1 });
+      if (m) {
+        const ind = /^[ \t]*/.exec(b.lines[m.l])[0];
+        this.set(b.cy, ind + ch);
+        b.cx = ind.length + 1;
+      }
+    }
+    if (ft === 'python' && ch === ':' && /^\s*(else|elif\b.*|except\b.*|finally)\s*:$/.test(line)) {
+      const word = /^\s*(\w+)/.exec(line)[1];
+      const heads = { else: /^(if|elif|for|while|try|except)\b/, elif: /^(if|elif)\b/, except: /^(try|except)\b/, finally: /^(try|except|else)\b/ }[word];
+      const ind = this.vcol(line, /^[ \t]*/.exec(line)[0].length);
+      for (let l = b.cy - 1; l >= 0; l--) {
+        const s = b.lines[l];
+        if (!s.trim()) continue;
+        const li = /^[ \t]*/.exec(s)[0];
+        if (this.vcol(s, li.length) < ind && heads.test(s.trim())) {
+          const t = line.trimStart();
+          this.set(b.cy, li + t);
+          b.cx = li.length + t.length;
+          break;
+        }
+        if (this.vcol(s, li.length) < ind - this.sw()) break;
+      }
+    }
+  }
+
+  newline() {
+    const b = this.buf, line = b.lines[b.cy], ft = this.opt('filetype');
+    let before = line.slice(0, b.cx), after = line.slice(b.cx);
+    let indent = '';
+    if (this.opt('autoindent')) {
+      indent = /^[ \t]*/.exec(line)[0];
+      if (indent.length > before.length) indent = before;
+      indent = this.smartIndent(before, indent);
+      after = after.replace(/^[ \t]+/, '');
+    }
+    if (this.ai === b.cy && /^[ \t]*$/.test(before)) before = '';
+    if (/^(c|javascript|json)$/.test(ft) && /[{[(]\s*$/.test(before) && /^[}\])]/.test(after)) {
+      // between brackets: {|} becomes three lines
+      const base = /^[ \t]*/.exec(line)[0];
+      this.splice(b.cy, 1, [before, indent, base + after]);
+    } else this.splice(b.cy, 1, [before, indent + after]);
+    b.cy++;
+    b.cx = indent.length;
+    this.ai = indent ? b.cy : null;
+  }
+
+  backspace() {
+    const b = this.buf, line = b.lines[b.cy];
+    if (this.mode === 'replace') {
+      const r = this.repl.at(-1);
+      if (r && r.l === b.cy && r.c === b.cx - 1) {
+        this.repl.pop();
+        b.cx--;
+        this.set(b.cy, line.slice(0, b.cx) + (r.ch ?? '') + line.slice(b.cx + 1));
+      } else if (b.cx > 0) b.cx--;
+      return;
+    }
+    if (b.cx === 0) {
+      if (b.cy === 0) return;
+      const prev = b.lines[b.cy - 1];
+      this.splice(b.cy - 1, 2, [prev + line]);
+      b.cy--;
+      b.cx = prev.length;
+      return;
+    }
+    const sts = this.sts();
+    if (sts > 0 && line[b.cx - 1] === ' ') {
+      // softtabstop: remove the spaces back to the previous stop
+      const target = Math.floor((this.vcol(line, b.cx) - 1) / sts) * sts;
+      let c = b.cx;
+      while (c > 0 && line[c - 1] === ' ' && this.vcol(line, c - 1) >= target) c--;
+      if (c === b.cx) c--;
+      this.set(b.cy, line.slice(0, c) + line.slice(b.cx));
+      b.cx = c;
+      return;
+    }
+    const n = b.cx >= 2 && /[\uDC00-\uDFFF]/.test(line[b.cx - 1]) && /[\uD800-\uDBFF]/.test(line[b.cx - 2]) ? 2 : 1;
+    this.set(b.cy, line.slice(0, b.cx - n) + line.slice(b.cx));
+    b.cx -= n;
+  }
+
+  tab() {
+    const b = this.buf;
+    if (!this.opt('expandtab')) return this.typeChar('\t');
+    const step = this.sts() || this.opt('tabstop');
+    const v = this.vcol(b.lines[b.cy], b.cx);
+    this.typeChar(' '.repeat(step - (v % step)));
+  }
+
+  insertText(text) {
+    const b = this.buf, line = b.lines[b.cy];
+    this.ai = null;
+    const parts = text.split('\n');
+    const head = line.slice(0, b.cx), tail = line.slice(b.cx);
+    if (parts.length === 1) {
+      this.set(b.cy, head + text + tail);
+      b.cx += text.length;
+      return;
+    }
+    const ins = [head + parts[0], ...parts.slice(1, -1), parts.at(-1) + tail];
+    this.splice(b.cy, 1, ins);
+    b.cy += ins.length - 1;
+    b.cx = parts.at(-1).length;
+  }
+
+  deleteWordBefore() {
+    const b = this.buf, line = b.lines[b.cy];
+    if (b.cx === 0) return this.backspace();
+    let c = b.cx;
+    while (c > 0 && /[ \t]/.test(line[c - 1])) c--;
+    if (c > 0) {
+      const k = this.cls({ l: b.cy, c: c - 1 }, false);
+      while (c > 0 && this.cls({ l: b.cy, c: c - 1 }, false) === k) c--;
+    }
+    this.set(b.cy, line.slice(0, c) + line.slice(b.cx));
+    b.cx = c;
+  }
+
+  // CTRL-N / CTRL-P: complete the word before the cursor with the words of the file
+  complete(dir) {
+    const b = this.buf;
+    if (!this.compl) {
+      const line = b.lines[b.cy];
+      let s = b.cx;
+      while (s > 0 && isWordChar(line[s - 1])) s--;
+      const prefix = line.slice(s, b.cx);
+      const words = [], seen = new Set([prefix]);
+      const add = (text, from = 0, to = Infinity) => {
+        for (const m of text.matchAll(/[\p{L}\p{N}_]+/gu)) {
+          if (m.index < from || m.index >= to) continue;
+          const w = m[0];
+          if (w.length > prefix.length && w.startsWith(prefix) && !seen.has(w)) { seen.add(w); words.push(w); }
+        }
+      };
+      // the nearest words first: after the cursor, the lines below, then above
+      add(line, b.cx);
+      for (let l = b.cy + 1; l < b.lines.length; l++) add(b.lines[l]);
+      for (let l = 0; l < b.cy; l++) add(b.lines[l]);
+      add(line, 0, s);
+      if (!words.length) return this.error('-- Keyword completion (^N^P) Pattern not found');
+      this.compl = { s, prefix, words, i: -1 };
+    }
+    const c = this.compl, n = c.words.length;
+    c.i += dir;
+    if (c.i >= n) c.i = -1;
+    if (c.i < -1) c.i = n - 1;
+    const w = c.i < 0 ? c.prefix : c.words[c.i];
+    const cur = b.lines[b.cy];
+    this.set(b.cy, cur.slice(0, c.s) + w + cur.slice(b.cx));
+    b.cx = c.s + w.length;
+    this.popup = { l: b.cy, c: c.s, items: c.words, sel: c.i };
+    this.info(c.i < 0 ? '-- Keyword completion (^N^P) Back at original' : `-- Keyword completion (^N^P) match ${c.i + 1} of ${n}`);
+  }
+
+  // ------------------------------------------------------------ visual mode
+
+  async visualMode(k, count) {
+    const b = this.buf;
+    if (k === 'gv') {
+      const lv = b.lastVisual;
+      if (!lv) return this.beep();
+      this.visual = { anchor: { ...lv.anchor }, kind: lv.kind };
+      b.cy = clamp(lv.cursor.l, 0, b.lines.length - 1);
+      b.cx = lv.cursor.c;
+      this.clampCursor(false);
+    } else this.visual = { anchor: { l: b.cy, c: b.cx }, kind: k };
+    const setMode = () => { this.mode = this.visual.kind === 'V' ? 'vline' : 'visual'; };
+    setMode();
+    try {
+      for (;;) {
+        this.showcmd = '';
+        let cnt = 0, reg = null;
+        let key = await this.key('v');
+        for (;;) {
+          if (key === '"') { reg = await this.key(); this.showcmd += '"' + reg; }
+          else if (/^[1-9]$/.test(key) || (key === '0' && cnt)) { cnt = cnt * 10 + Number(key); this.showcmd += key; }
+          else break;
+          key = await this.key('v');
+        }
+        if (key === ESC || key === ctrl('C')) return;
+        if (key === 'v' || key === 'V') {
+          if (this.visual.kind === key) return;
+          this.visual.kind = key;
+          setMode();
+          continue;
+        }
+        if (key === 'o' || key === 'O') {
+          const a = this.visual.anchor;
+          this.visual.anchor = { l: b.cy, c: b.cx };
+          b.cy = a.l;
+          b.cx = a.c;
+          b.want = this.vcol(b.lines[b.cy], b.cx);
+          continue;
+        }
+        if (key.startsWith('<M:')) { this.mouse(key); continue; }
+        if (key === 'g' || key === 'z') key += await this.key();
+        if (key === 'i' || key === 'a') {
+          const r = this.textObject(key === 'i', await this.key(), cnt || 1);
+          if (!r) { this.beep(); continue; }
+          this.visual.anchor = { ...r.s };
+          if (r.line) { this.visual.kind = 'V'; setMode(); b.cy = r.e.l; b.cx = 0; }
+          else if (r.e.c > 0) { b.cy = r.e.l; b.cx = r.e.c - 1; }
+          else { b.cy = r.e.l - 1; b.cx = Math.max(0, b.lines[b.cy].length - 1); }
+          continue;
+        }
+        if (/^z[ztb.\r-]$/.test(key)) { this.scrollCursor(key, 0); continue; }
+        if ([ctrl('E'), ctrl('Y'), ctrl('D'), ctrl('U'), ctrl('F'), ctrl('B'), '<PageUp>', '<PageDown>'].includes(key)) { this.scroll(key, cnt); continue; }
+        const m = await this.motion(key, cnt, null);
+        if (m) { this.moveTo(m); continue; }
+        if (m === false) { this.beep(); continue; }
+        if (await this.visualOp(key, cnt, reg)) return;
+        this.beep();
+      }
+    } finally {
+      if (this.visual) this.saveVisual();
+      this.visual = null;
+      this.mode = 'normal';
+      this.clampCursor(false);
+    }
+  }
+
+  saveVisual() {
+    const b = this.buf, v = this.visual;
+    b.lastVisual = { anchor: { ...v.anchor }, cursor: { l: b.cy, c: b.cx }, kind: v.kind };
+    let s = v.anchor, e = { l: b.cy, c: b.cx };
+    if (e.l < s.l || (e.l === s.l && e.c < s.c)) [s, e] = [e, s];
+    b.marks['<'] = { ...s };
+    b.marks['>'] = { ...e };
+  }
+
+  // the selection as a range (end excluded)
+  visualRange() {
+    const b = this.buf, L = b.lines, v = this.visual;
+    let s = v.anchor, e = { l: b.cy, c: b.cx }, curIsEnd = true;
+    if (e.l < s.l || (e.l === s.l && e.c < s.c)) { [s, e] = [e, s]; curIsEnd = false; }
+    if (v.kind === 'V') return { s: { l: s.l, c: 0 }, e: { l: e.l, c: 0 }, line: true };
+    const len = L[e.l].length;
+    // an empty line, or a selection made with $, takes the end of line too
+    if ((len === 0 || (curIsEnd && b.want === Infinity)) && e.l < L.length - 1) return { s: { ...s }, e: { l: e.l + 1, c: 0 }, line: false };
+    return { s: { ...s }, e: { l: e.l, c: Math.min(len, e.c + 1) }, line: false };
+  }
+
+  async visualOp(key, cnt, reg) {
+    const b = this.buf;
+    const ops = ['d', 'x', '<Del>', 'X', 'D', 'y', 'Y', 'c', 's', 'C', 'S', 'R', '>', '<', '~', 'u', 'U',
+      'g~', 'gu', 'gU', 'g?', 'J', 'gJ', 'r', 'p', 'P', ':', 'I', 'A'];
+    if (!ops.includes(key)) return false;
+    this.saveVisual();
+    const r = this.visualRange();
+    const lastLine = r.line ? r.e.l : r.e.c === 0 && r.e.l > r.s.l ? r.e.l - 1 : r.e.l;
+    const lineR = { s: { l: r.s.l, c: 0 }, e: { l: lastLine, c: 0 }, line: true };
+    this.visual = null;
+    this.mode = 'normal';
+    switch (key) {
+      case 'd': case 'x': case '<Del>': await this.applyOp('d', r, reg); break;
+      case 'X': case 'D': await this.applyOp('d', lineR, reg); break;
+      case 'y': await this.applyOp('y', r, reg); b.cy = r.s.l; if (!r.line) b.cx = r.s.c; break;
+      case 'Y': await this.applyOp('y', lineR, reg); b.cy = r.s.l; break;
+      case 'c': case 's': await this.applyOp('c', r, reg); break;
+      case 'C': case 'S': case 'R': await this.applyOp('c', lineR, reg); break;
+      case '>': case '<':
+        this.isChange = true;
+        this.shift(lineR.s.l, lineR.e.l, key === '>' ? 1 : -1, cnt || 1);
+        b.cy = lineR.s.l;
+        b.cx = this.firstNonBlank(b.cy);
+        break;
+      case '~': case 'u': case 'U': case 'g~': case 'gu': case 'gU': case 'g?':
+        await this.applyOp({ '~': 'g~', u: 'gu', U: 'gU' }[key] ?? key, r, reg);
+        b.cy = r.s.l;
+        if (!r.line) b.cx = r.s.c;
+        break;
+      case 'J': case 'gJ':
+        this.isChange = true;
+        this.join(lineR.s.l, Math.max(2, lineR.e.l - lineR.s.l + 1), key === 'J');
+        break;
+      case 'r': {
+        const ch = await this.key();
+        if (ch === ESC || isNamed(ch)) break;
+        this.isChange = true;
+        this.mapRange(r, (s) => s.replace(/[^\n]/gu, ch));
+        b.cy = r.s.l;
+        b.cx = r.line ? 0 : r.s.c;
+        break;
+      }
+      case 'p': case 'P': {
+        const v = await this.getReg(reg);
+        if (!v) throw new VimError(`E353: Nothing in register ${reg ?? '"'}`);
+        this.isChange = true;
+        const old = this.getText(r);
+        this.deleteRange(r);
+        if (key === 'p') this.setReg(null, old, true);
+        if (r.line) {
+          const lines = v.line ? v.lines : [v.lines.join('\n')].flatMap((t) => t.split('\n'));
+          this.splice(Math.min(r.s.l, b.lines.length), 0, lines);
+          b.cy = r.s.l;
+          b.cx = this.firstNonBlank(b.cy);
+        } else {
+          b.cy = r.s.l;
+          b.cx = r.s.c;
+          if (v.line) {
+            const line = b.lines[b.cy];
+            this.splice(b.cy, 1, [line.slice(0, b.cx), ...v.lines, line.slice(b.cx)]);
+            b.cy++;
+            b.cx = 0;
+          } else {
+            this.insertText(v.lines.join('\n'));
+            b.cx--;
+          }
+        }
+        this.clampCursor(false);
+        break;
+      }
+      case ':': {
+        const t = await this.readCmdline(':', { init: "'<,'>" });
+        if (t !== null) { this.lastEx = t; await this.ex(t); }
+        break;
+      }
+      case 'I': case 'A':
+        if (key === 'I') { b.cy = r.s.l; b.cx = r.line ? /^[ \t]*/.exec(b.lines[b.cy])[0].length : r.s.c; }
+        else if (r.line) { b.cy = lastLine; b.cx = b.lines[b.cy].length; }
+        else if (r.e.c === 0 && r.e.l > r.s.l) { b.cy = r.e.l - 1; b.cx = b.lines[b.cy].length; }
+        else { b.cy = r.e.l; b.cx = r.e.c; }
+        await this.insert('i', 1);
+        break;
+    }
+    return true;
+  }
+
+  // ------------------------------------------------------------ the command line
+
+  async readCmdline(prompt, opts = {}) {
+    const hist = this.history[prompt === ':' ? ':' : '/'];
+    const cl = { prompt, text: opts.init ?? '', pos: (opts.init ?? '').length };
+    this.cmdline = cl;
+    let hi = hist.length, prefix = null, comp = null;
+    try {
+      for (;;) {
+        opts.onChange?.(cl.text);
+        const k = await this.key('c');
+        if (k !== '\t' && k !== '<S-Tab>') comp = null;
+        if (k !== '<Up>' && k !== '<Down>') prefix = null;
+        const t = cl.text, p = cl.pos;
+        const insert = (s) => { cl.text = t.slice(0, p) + s + t.slice(p); cl.pos = p + s.length; };
+        if (k === CR || k === '\n') {
+          if (t && hist.at(-1) !== t) hist.push(t);
+          if (hist.length > 100) hist.shift();
+          return t;
+        }
+        if (k === ESC || k === ctrl('C')) return null;
+        if (k === BS || k === '\b') {
+          if (!t) return null;
+          if (p > 0) { cl.text = t.slice(0, p - 1) + t.slice(p); cl.pos--; }
+        } else if (k === '<Del>') cl.text = t.slice(0, p) + t.slice(p + 1);
+        else if (k === '<Left>') cl.pos = Math.max(0, p - 1);
+        else if (k === '<Right>') cl.pos = Math.min(t.length, p + 1);
+        else if (k === '<Home>' || k === ctrl('B')) cl.pos = 0;
+        else if (k === '<End>' || k === ctrl('E')) cl.pos = t.length;
+        else if (k === ctrl('U')) { cl.text = t.slice(p); cl.pos = 0; }
+        else if (k === ctrl('W')) {
+          let s = p;
+          while (s > 0 && t[s - 1] === ' ') s--;
+          if (s > 0 && /\w/.test(t[s - 1])) while (s > 0 && /\w/.test(t[s - 1])) s--;
+          else if (s > 0) s--;
+          cl.text = t.slice(0, s) + t.slice(p);
+          cl.pos = s;
+        } else if (k === '<Up>' || k === '<Down>') {
+          if (prefix === null) prefix = t;
+          let j = hi;
+          for (;;) {
+            j += k === '<Up>' ? -1 : 1;
+            if (j < 0 || j >= hist.length || hist[j].startsWith(prefix)) break;
+          }
+          if (j < 0) continue;
+          hi = Math.min(j, hist.length);
+          cl.text = hi >= hist.length ? prefix : hist[hi];
+          cl.pos = cl.text.length;
+        } else if (k === ctrl('R')) {
+          const r = await this.key();
+          if (r === ctrl('W')) insert(this.wordUnderCursor()?.text ?? '');
+          else { const v = await this.getReg(r); if (v) insert(v.lines.join('\r')); }
+        } else if (k === ctrl('V')) {
+          const c = await this.key();
+          if (!isNamed(c)) insert(c);
+        } else if ((k === '\t' || k === '<S-Tab>') && prompt === ':') {
+          comp = this.completeCmdline(cl, comp, k === '\t' ? 1 : -1);
+        } else if (k.startsWith(PASTE)) insert(k.slice(1).split('\n')[0]);
+        else if (printable(k)) insert(k);
+      }
+    } finally {
+      this.cmdline = null;
+    }
+  }
+
+  completeCmdline(cl, comp, dir) {
+    if (!comp) {
+      const before = cl.text.slice(0, cl.pos);
+      const ws = before.lastIndexOf(' ');
+      const word = before.slice(ws + 1);
+      let items;
+      if (ws < 0) {
+        const m = /^(.*?)([a-zA-Z]*)$/.exec(word);
+        items = [...new Set(EXCMDS.map(([f]) => f))].filter((f) => f.startsWith(m[2]) && !SCRIPT.has(f)).sort().map((f) => m[1] + f);
+      } else if (/^\s*(se|set|setl|setlocal)\s/.test(before)) {
+        const pre = /^(no|inv)/.exec(word)?.[0] ?? '';
+        items = Object.keys(OPTIONS).filter((o) => o.startsWith(word.slice(pre.length))).map((o) => pre + o);
+      } else items = this.fileCompletions(word);
+      if (!items.length) return null;
+      comp = { start: ws + 1, end: cl.pos, items, i: -1, orig: word };
+    }
+    comp.i += dir;
+    if (comp.i >= comp.items.length) comp.i = -1;
+    if (comp.i < -1) comp.i = comp.items.length - 1;
+    const rep = comp.i < 0 ? comp.orig : comp.items[comp.i];
+    cl.text = cl.text.slice(0, comp.start) + rep + cl.text.slice(comp.end);
+    comp.end = comp.start + rep.length;
+    cl.pos = comp.end;
+    return comp;
+  }
+
+  fileCompletions(word) {
+    const fs = this.sys.fs;
+    const w = word.replace(/^~(?=\/|$)/, this.sys.env.HOME || '~');
+    const slash = w.lastIndexOf('/');
+    const dir = slash < 0 ? '.' : w.slice(0, slash) || '/';
+    const base = w.slice(slash + 1);
+    let names;
+    try { names = fs.readdir(dir); } catch { return []; }
+    const typed = word.slice(0, word.lastIndexOf('/') + 1);
+    const path = slash < 0 ? '' : w.slice(0, slash + 1);
+    return names.filter((n) => n.startsWith(base) && (base.startsWith('.') || !n.startsWith('.'))).sort()
+      .map((n) => typed + n + (fs.isDir(path + n) ? '/' : ''));
+  }
+
+  async askChar(prompt) {
+    this.info(prompt);
+    const k = await this.key();
+    this.msg = '';
+    return k;
+  }
+
+  // ------------------------------------------------------------ search
+
+  compile(pat, opts = {}) {
+    let { ignorecase, smartcase } = this.o;
+    if (opts.noSmartcase) smartcase = false;
+    if (opts.forceCase === 'i') { ignorecase = true; smartcase = false; }
+    if (opts.forceCase === 'I') ignorecase = false;
+    const key = `${pat}\0${ignorecase}${smartcase}${this.lastRep}`;
+    if (this.reCache?.key === key) return this.reCache.re;
+    let re;
+    try { re = vimRegex(pat, { ignorecase, smartcase, lastRep: this.lastRep }); }
+    catch { throw new VimError(`E383: Invalid search string: ${pat}`); }
+    this.reCache = { key, re };
+    return re;
+  }
+
+  find(re, pos, dir, wrap) {
+    const L = this.buf.lines, N = L.length;
+    for (let k = 0; k <= N; k++) {
+      const l = dir > 0 ? (pos.l + k) % N : (((pos.l - k) % N) + N) % N;
+      const wrapped = dir > 0 ? pos.l + k >= N : pos.l - k < 0;
+      if (wrapped && !wrap) return null;
+      const ms = matchesIn(L[l], re);
+      let m;
+      if (dir > 0) m = k === 0 ? ms.find(([s]) => s > pos.c) : k === N ? ms.find(([s]) => s <= pos.c) : ms[0];
+      else m = k === 0 ? ms.findLast(([s]) => s < pos.c) : k === N ? ms.findLast(([s]) => s >= pos.c) : ms.at(-1);
+      if (m) return { l, c: m[0], len: m[1] - m[0], wrapped };
+    }
+    return null;
+  }
+
+  async searchPrompt(dir, n) {
+    const b = this.buf;
+    const start = { l: b.cy, c: b.cx, top: b.top, left: b.left };
+    const t = await this.readCmdline(dir > 0 ? '/' : '?', {
+      onChange: (text) => {
+        this.incMatch = null;
+        b.cy = start.l; b.cx = start.c; b.top = start.top;
+        if (!this.o.incsearch || !text) return;
+        try {
+          const m = this.find(this.compile(text), start, dir, this.o.wrapscan);
+          if (m) { this.incMatch = m; b.cy = m.l; b.cx = m.c; }
+        } catch { /* not a complete pattern yet */ }
+      },
+    });
+    this.incMatch = null;
+    b.cy = start.l; b.cx = start.c; b.top = start.top; b.left = start.left;
+    if (t === null) return false;
+    let pat = t;
+    const d = dir > 0 ? '/' : '?';
+    for (let i = 0; i < pat.length; i++) {
+      if (pat[i] === '\\') { i++; continue; }
+      if (pat[i] === d) { pat = pat.slice(0, i); break; } // what follows (an offset) is ignored
+    }
+    if (pat === '') {
+      if (!this.lastSearch) throw new VimError('E35: No previous regular expression');
+      pat = this.lastSearch;
+    }
+    this.lastSearch = pat;
+    this.searchDir = dir;
+    this.noh = false;
+    return this.searchMotion(pat, dir, n);
+  }
+
+  searchMotion(pat, dir, n, opts = {}) {
+    const b = this.buf, re = this.compile(pat, opts);
+    let pos = { l: b.cy, c: b.cx }, wrapped = false;
+    for (let i = 0; i < n; i++) {
+      const m = this.find(re, pos, dir, this.o.wrapscan);
+      if (!m) {
+        throw new VimError(this.o.wrapscan ? `E486: Pattern not found: ${pat}`
+          : `E38${dir > 0 ? 5 : 4}: Search hit ${dir > 0 ? 'BOTTOM' : 'TOP'} without match for: ${pat}`);
+      }
+      if (m.wrapped) wrapped = true;
+      pos = m;
+    }
+    if (wrapped) this.error(dir > 0 ? 'search hit BOTTOM, continuing at TOP' : 'search hit TOP, continuing at BOTTOM');
+    else this.info((dir > 0 ? '/' : '?') + pat);
+    return { l: pos.l, c: pos.c, kind: 'excl', jump: true };
+  }
+
+  // ------------------------------------------------------------ : commands
+
+  // a range like "5,10" ".,$" "'<,'>" "/pat/+1" -> line numbers (1 = the first line, 0 allowed)
+  parseRange(s) {
+    const b = this.buf, last = b.lines.length;
+    let i = 0, cur = b.cy + 1;
+    const addrs = [];
+    const skip = () => { while (s[i] === ' ' || s[i] === '\t') i++; };
+    skip();
+    if (s[i] === '%') return { addrs: [1, last], rest: s.slice(i + 1) };
+    for (;;) {
+      skip();
+      const start = i, ch = s[i];
+      let base = null, off = null;
+      if (/[0-9]/.test(ch ?? '')) {
+        let j = i;
+        while (/[0-9]/.test(s[j] ?? '')) j++;
+        base = Number(s.slice(i, j));
+        i = j;
+      } else if (ch === '.') { base = cur; i++; }
+      else if (ch === '$') { base = last; i++; }
+      else if (ch === "'") {
+        const p = this.getMark(s[i + 1]);
+        if (!p) throw new VimError('E20: Mark not set');
+        base = p.l + 1;
+        i += 2;
+      } else if (ch === '/' || ch === '?') {
+        let j = i + 1, pat = '';
+        for (; j < s.length && s[j] !== ch; j++) {
+          if (s[j] === '\\' && s[j + 1] === ch) { pat += ch; j++; }
+          else if (s[j] === '\\') { pat += s[j] + (s[j + 1] ?? ''); j++; }
+          else pat += s[j];
+        }
+        i = j + 1;
+        if (pat) this.lastSearch = pat;
+        else pat = this.lastSearch;
+        if (!pat) throw new VimError('E35: No previous regular expression');
+        const m = this.find(this.compile(pat), { l: cur - 1, c: ch === '/' ? Infinity : -1 }, ch === '/' ? 1 : -1, this.o.wrapscan);
+        if (!m) throw new VimError(`E486: Pattern not found: ${pat}`);
+        base = m.l + 1;
+      }
+      for (;;) {
+        skip();
+        if (s[i] !== '+' && s[i] !== '-') break;
+        const sign = s[i] === '+' ? 1 : -1;
+        i++;
+        let j = i;
+        while (/[0-9]/.test(s[j] ?? '')) j++;
+        off = (off ?? 0) + sign * (j > i ? Number(s.slice(i, j)) : 1);
+        i = j;
+      }
+      if (base === null && off === null) {
+        i = start;
+        if (s[i] === ',' || s[i] === ';') addrs.push(cur); else break;
+      } else addrs.push((base ?? cur) + (off ?? 0));
+      skip();
+      if (s[i] === ',') { i++; continue; }
+      if (s[i] === ';') { cur = addrs.at(-1); i++; continue; }
+      break;
+    }
+    return { addrs, rest: s.slice(i) };
+  }
+
+  async ex(text) {
+    const b = this.buf, fs = this.sys.fs;
+    let s = text.replace(/^[\s:]+/, '');
+    if (!s || s.startsWith('"')) return;
+    const range = this.parseRange(s);
+    s = range.rest.replace(/^\s+/, '');
+    const m = /^([a-zA-Z]+|[!&<>=~#@*]|)([\s\S]*)$/.exec(s);
+    let name = m[1], rest = m[2], bang = false;
+    let full = /^[a-zA-Z]/.test(name) ? lookupCmd(name) : name;
+    if (!full && /^k[a-zA-Z]$/.test(name)) { full = 'mark'; rest = name[1]; }
+    if (/^[a-zA-Z]/.test(name) && full !== 'substitute' && rest.startsWith('!')) { bang = true; rest = rest.slice(1); }
+    const arg = rest.trim();
+    const last = b.lines.length, has = range.addrs.length > 0;
+    if (!name) {
+      if (rest.trim()) throw new VimError(`E492: Not an editor command: ${text.trim()}`);
+      if (!has) return;
+      this.setJump();
+      b.cy = clamp(range.addrs.at(-1) - 1, 0, last - 1);
+      b.cx = this.firstNonBlank(b.cy);
+      return;
+    }
+    if (!full) {
+      if (this.sourcing && /^[A-Z]/.test(name)) return; // a command of a plugin
+      throw new VimError(`E492: Not an editor command: ${text.trim()}`);
+    }
+    if (SCRIPT.has(full)) {
+      if (this.sourcing) return;
+      throw new VimError(`E319: Sorry, the command is not available in this version: ${full}`);
+    }
+    if (NOT_HERE.has(full)) throw new VimError(`E319: Sorry, the command is not available in this version (no windows or tabs here): ${full}`);
+    // the range, as 0-based first and last lines
+    const R = (all = false) => {
+      let x, y;
+      if (!has) { if (all) { x = 1; y = last; } else x = y = b.cy + 1; }
+      else if (range.addrs.length === 1) x = y = range.addrs[0];
+      else { x = range.addrs.at(-2); y = range.addrs.at(-1); }
+      if (x > y) [x, y] = [y, x];
+      if (x < 1 || y > last) throw new VimError('E16: Invalid range');
+      return [x - 1, y - 1];
+    };
+    const lineArg = () => (has ? range.addrs.at(-1) : b.cy + 1);
+    const regCount = () => {
+      const mm = /^(?:([a-zA-Z"_+*-])\s*)?(\d+)?$/.exec(arg);
+      if (!mm) throw new VimError(`E488: Trailing characters: ${arg}`);
+      let [x, y] = R();
+      if (mm[2]) { x = y; y = Math.min(last - 1, x + Number(mm[2]) - 1); }
+      return { reg: mm[1] ?? null, x, y };
+    };
+
+    switch (full) {
+      case 'write': case 'update': case 'wq': case 'xit': case 'exit': case 'wall': case 'wqall': case 'xall': case 'wnext': {
+        if (full === 'write' && arg.startsWith('!')) {
+          const [x, y] = R(true);
+          const { out } = await this.shell(arg.slice(1), { input: b.lines.slice(x, y + 1).join('\n') + '\n', capture: true });
+          return this.more(out.replace(/\n$/, '').split('\n'));
+        }
+        const onlyIfModified = /^(update|xit|exit|xall|wall)$/.test(full);
+        if (!(onlyIfModified && !this.modified() && !arg)) this.write(arg, bang, has ? R() : null);
+        if (full === 'wnext') return this.nextFile(1, bang);
+        if (/^(wq|xit|exit|wqall|xall)$/.test(full)) return this.quit(bang, full.endsWith('all'));
+        return;
+      }
+      case 'saveas':
+        if (!arg) throw new VimError('E471: Argument required');
+        return this.write(arg, bang, null, true);
+      case 'quit': case 'qall': case 'quitall': return this.quit(bang, full !== 'quit');
+      case 'edit': return this.editCmd(arg, bang);
+      case 'enew':
+        if (this.modified() && !bang) throw new VimError('E37: No write since last change (add ! to override)');
+        if (b.name) this.altName = b.name;
+        this.edit('');
+        return;
+      case 'next': return this.nextFile(1, bang);
+      case 'Next': case 'previous': return this.nextFile(-1, bang);
+      case 'args': return this.info(this.args.map((a, i) => (i === this.argi ? `[${a}]` : a)).join(' '));
+      case 'file':
+        if (arg) { b.name = this.expandName(arg); b.savedId = -1; this.detectFiletype(); }
+        return this.fileInfo();
+      case 'read': {
+        const at = has ? lineArg() : b.cy + 1;
+        const cmd = bang ? arg : arg.startsWith('!') ? arg.slice(1) : null;
+        let lines;
+        if (cmd !== null) {
+          const { out } = await this.shell(cmd, { capture: true });
+          lines = out ? out.replace(/\n$/, '').split('\n') : [];
+        } else {
+          const nm = this.expandName(arg) || b.name;
+          if (!nm) throw new VimError('E32: No file name');
+          if (!fs.isFile(nm)) throw new VimError(`E484: Can't open file ${nm}`);
+          const t = fs.readFile(nm).replace(/\r\n/g, '\n');
+          lines = t ? (t.endsWith('\n') ? t.slice(0, -1) : t).split('\n') : [];
+        }
+        if (!lines.length) return;
+        this.splice(at, 0, lines);
+        b.cy = at;
+        b.cx = this.firstNonBlank(at);
+        return;
+      }
+      case 'substitute': return this.substitute(R(), rest.replace(/^\s+/, ''), false);
+      case '&': {
+        const keep = rest.startsWith('&');
+        return this.substitute(R(), keep ? rest.slice(1).trim() : arg, keep);
+      }
+      case 'global': case 'vglobal': return this.global(R(!has ? true : false), arg, full === 'vglobal' || bang);
+      case 'delete': case 'yank': {
+        const { reg, x, y } = regCount();
+        const r = { s: { l: x, c: 0 }, e: { l: y, c: 0 }, line: true };
+        this.setReg(reg, this.getText(r), full === 'delete');
+        const n = y - x + 1;
+        if (full === 'yank') { if (n > 2) this.info(`${n} lines yanked`); return; }
+        this.deleteRange(r);
+        b.cy = Math.min(x, b.lines.length - 1);
+        b.cx = this.firstNonBlank(b.cy);
+        if (n > 2) this.info(`${n} fewer lines`);
+        return;
+      }
+      case 'put': {
+        const l = lineArg();
+        const v = await this.getReg(arg[0] || null);
+        if (!v) throw new VimError(`E353: Nothing in register ${arg[0] || '"'}`);
+        const at = bang ? Math.max(0, l - 1) : l;
+        this.splice(at, 0, v.lines);
+        b.cy = at + v.lines.length - 1;
+        b.cx = this.firstNonBlank(b.cy);
+        return;
+      }
+      case 'move': case 'copy': case 't': {
+        const [x, y] = R();
+        const dest = this.parseRange(arg).addrs.at(-1);
+        if (dest === undefined || dest < 0 || dest > last) throw new VimError('E14: Invalid address');
+        const lines = b.lines.slice(x, y + 1);
+        if (full === 'move') {
+          if (dest >= x + 1 && dest <= y) throw new VimError('E134: Cannot move a range of lines into itself');
+          this.splice(x, lines.length);
+          const at = dest > y ? dest - lines.length : dest;
+          this.splice(at, 0, lines);
+          b.cy = at + lines.length - 1;
+        } else {
+          this.splice(dest, 0, lines);
+          b.cy = dest + lines.length - 1;
+        }
+        b.cx = this.firstNonBlank(b.cy);
+        return;
+      }
+      case 'join': {
+        let [x, y] = R();
+        if (x === y) y = x + 1;
+        if (y > last - 1) return this.beep();
+        return this.join(x, y - x + 1, !bang);
+      }
+      case '>': case '<': {
+        const [x, y] = R();
+        this.shift(x, y, full === '>' ? 1 : -1, 1 + /^[<>]*/.exec(rest)[0].length);
+        b.cy = y;
+        b.cx = this.firstNonBlank(y);
+        return;
+      }
+      case 'normal': {
+        const keys = [...rest.replace(/^\s+/, '')];
+        if (!keys.length) throw new VimError('E471: Argument required');
+        if (!has) return this.runKeys(keys);
+        const [x, y] = R();
+        for (let l = x; l <= y && l < b.lines.length && !this.done; l++) {
+          this.buf.cy = l;
+          this.buf.cx = 0;
+          await this.runKeys(keys);
+        }
+        return;
+      }
+      case 'print': {
+        const [x, y] = R();
+        const lines = b.lines.slice(x, y + 1);
+        if (this.gprint) { this.gprint.push(...lines); return; }
+        b.cy = y;
+        return lines.length === 1 ? this.info(lines[0]) : this.more(lines);
+      }
+      case '=': return this.info(String(has ? lineArg() : last));
+      case 'nohlsearch': this.noh = true; return;
+      case 'set': case 'setlocal': case 'setglobal': return this.setOptions(arg);
+      case 'syntax':
+        if (/^(on|enable)$/.test(arg)) this.o.syntax = 'on';
+        else if (arg === 'off') this.o.syntax = 'off';
+        return;
+      case 'filetype':
+        if (!arg) this.info('filetype detection:ON  plugin:ON  indent:ON');
+        return;
+      case 'colorscheme':
+        if (!this.sourcing) this.info('Here the colors come from the terminal: try the colorscheme command (after :q)');
+        return;
+      case 'map': case 'noremap': case 'nmap': case 'nnoremap': case 'vmap': case 'vnoremap': case 'xmap':
+      case 'xnoremap': case 'omap': case 'onoremap': case 'imap': case 'inoremap': case 'cmap': case 'cnoremap':
+      case 'unmap': case 'nunmap': case 'vunmap': case 'iunmap': case 'mapclear':
+        return this.mapCmd(full, arg, bang);
+      case 'let': {
+        const lm = /^(?:g:)?mapleader\s*=\s*(["'])(.*)\1\s*$/.exec(arg);
+        if (lm) { this.leader = lm[2].replace(/\\<Space>/i, ' ').replace(/\\\\/g, '\\'); return; }
+        if (this.sourcing) return;
+        throw new VimError('E319: Sorry, vim script is not available in this version (only let mapleader = ...)');
+      }
+      case 'echo': return this.info(arg.replace(/^(["'])(.*)\1$/, '$2'));
+      case 'undo': return this.undo(1);
+      case 'redo': return this.redo(1);
+      case 'help': return this.help(arg);
+      case 'pwd': return this.info(this.sys.cwd);
+      case 'registers': case 'display': return this.showRegisters();
+      case 'marks': {
+        const lines = ['mark line  col file/text'];
+        for (const [k, p] of Object.entries(b.marks).sort()) {
+          lines.push(` ${k} ${String(p.l + 1).padStart(6)} ${String(p.c).padStart(4)} ${(b.lines[p.l] ?? '').trim()}`);
+        }
+        return this.more(lines);
+      }
+      case 'mark': {
+        if (!/^[a-zA-Z'`<>]$/.test(arg)) throw new VimError('E191: Argument must be a letter or forward/backward quote');
+        b.marks[arg === '`' ? "'" : arg] = { l: lineArg() - 1, c: 0 };
+        return;
+      }
+      case 'sort': {
+        const [x, y] = has ? R() : [0, last - 1];
+        const num = /n/.test(arg), ic = /i/.test(arg), uniq = /u/.test(arg);
+        const key = (t) => {
+          if (num) { const mm = /-?\d+/.exec(t); return mm ? Number(mm[0]) : -Infinity; }
+          return ic ? t.toLowerCase() : t;
+        };
+        let lines = b.lines.slice(x, y + 1);
+        lines.sort((p, q) => { const a = key(p), c = key(q); return a < c ? -1 : a > c ? 1 : 0; });
+        if (bang) lines.reverse();
+        if (uniq) lines = lines.filter((t, i) => i === 0 || key(t) !== key(lines[i - 1]));
+        this.splice(x, y - x + 1, lines);
+        return;
+      }
+      case 'source': {
+        const nm = this.expandName(arg);
+        if (!nm || !fs.isFile(nm)) throw new VimError(`E484: Can't open file ${nm}`);
+        const errors = await this.sourceFile(nm);
+        if (errors.length) await this.more(errors);
+        return;
+      }
+      case '!': {
+        let cmd = rest;
+        if (cmd.startsWith('!')) cmd = (this.lastShell ?? '') + cmd.slice(1);
+        this.lastShell = cmd;
+        if (!has) return this.shell(cmd);
+        // filter lines through the command
+        const [x, y] = R();
+        const { out } = await this.shell(cmd, { input: b.lines.slice(x, y + 1).join('\n') + '\n', capture: true });
+        this.splice(x, y - x + 1, out ? out.replace(/\n$/, '').split('\n') : []);
+        b.cy = Math.min(x, b.lines.length - 1);
+        b.cx = this.firstNonBlank(b.cy);
+        if (y - x + 1 > 2) this.info(`${y - x + 1} lines filtered`);
+        return;
+      }
+    }
+    throw new VimError(`E492: Not an editor command: ${text.trim()}`);
+  }
+
+  async runKeys(keys) {
+    this.pendQ.unshift(...keys, END);
+    try {
+      while (this.pendQ.length && this.pendQ[0] !== END && !this.done) await this.normalInner({});
+    } finally {
+      const e = this.pendQ.indexOf(END);
+      if (e >= 0) this.pendQ.splice(0, e + 1);
+    }
+  }
+
+  expandName(arg) {
+    if (!arg) return '';
+    let s = arg.replace(/\\ /g, ' ');
+    s = s.replace(/(^|[^\\])%/g, (m, p) => p + (this.buf.name || ''));
+    s = s.replace(/(^|[^\\])#/g, (m, p) => {
+      if (!this.altName) throw new VimError('E23: No alternate file');
+      return p + this.altName;
+    });
+    if (s === '~' || s.startsWith('~/')) s = (this.sys.env.HOME || '') + s.slice(1);
+    return s;
+  }
+
+  sameFile(a, b) { return !!a && !!b && this.sys.fs.resolve(a) === this.sys.fs.resolve(b); }
+
+  write(arg, bang, rng, saveas = false) {
+    const b = this.buf, fs = this.sys.fs;
+    if (b.help) throw new VimError("E382: Cannot write, 'buftype' option is set");
+    const name = this.expandName(arg) || b.name;
+    if (!name) throw new VimError('E32: No file name');
+    const other = !!arg && !this.sameFile(name, b.name);
+    if (fs.exists(name) && fs.isDir(name)) throw new VimError(`E502: "${name}" is a directory`);
+    if (other && fs.exists(name) && !bang) throw new VimError('E13: File exists (add ! to override)');
+    const lines = rng ? b.lines.slice(rng[0], rng[1] + 1) : b.lines;
+    const nl = b.crlf ? '\r\n' : '\n';
+    const empty = !rng && lines.length === 1 && lines[0] === '';
+    const text = empty ? '' : lines.join(nl) + nl;
+    const isNew = !fs.exists(name);
+    try {
+      fs.writeFile(name, text);
+    } catch (e) {
+      throw new VimError(`"${name}" E212: Can't open file for writing${e.reason ? ` (${e.reason})` : ''}`);
+    }
+    if (!rng && (!other || !b.name || saveas)) {
+      if (other) { if (b.name) this.altName = b.name; b.name = name; this.detectFiletype(); }
+      b.savedId = b.id;
+    }
+    const bytes = new TextEncoder().encode(text).length;
+    this.info(`"${name}"${isNew ? ' [New]' : ''}${b.crlf ? ' [dos]' : ''} ${empty ? 0 : lines.length}L, ${bytes}B written`);
+  }
+
+  quit(bang, all = false) {
+    const b = this.buf;
+    if (b.help && !all) { this.buf = this.bufStack.pop() ?? this.newBuffer(''); return; }
+    if (!bang) {
+      const mod = [b, ...this.bufStack].find((x) => !x.help && x.id !== x.savedId);
+      if (mod === b) throw new VimError('E37: No write since last change (add ! to override)');
+      if (mod) throw new VimError(`E162: No write since last change for buffer "${mod.name || '[No Name]'}"`);
+      const left = this.args.length - 1 - this.argi;
+      if (!all && left > 0 && !this.warnedArgs) {
+        this.warnedArgs = true;
+        throw new VimError(`E173: ${left} more file${left > 1 ? 's' : ''} to edit`);
+      }
+    }
+    this.done = true;
+  }
+
+  editCmd(arg, bang) {
+    if (this.buf.help) this.buf = this.bufStack.pop() ?? this.newBuffer('');
+    const b = this.buf;
+    let name = this.expandName(arg);
+    if (!name) {
+      if (!b.name) throw new VimError('E32: No file name');
+      name = b.name;
+    }
+    if (this.modified() && !bang) throw new VimError('E37: No write since last change (add ! to override)');
+    const same = this.sameFile(name, b.name);
+    if (b.name && !same) this.altName = b.name;
+    const nb = this.edit(name);
+    if (same) {
+      nb.cy = Math.min(b.cy, nb.lines.length - 1);
+      nb.cx = b.cx;
+      nb.top = b.top;
+      this.clampCursor(false);
+    }
+  }
+
+  nextFile(dir, bang) {
+    const i = this.argi + dir;
+    if (i < 0) throw new VimError('E164: Cannot go before first file');
+    if (i >= this.args.length) throw new VimError('E165: Cannot go beyond last file');
+    if (this.buf.help) this.buf = this.bufStack.pop() ?? this.newBuffer('');
+    if (this.modified() && !bang) throw new VimError('E37: No write since last change (add ! to override)');
+    if (this.buf.name) this.altName = this.buf.name;
+    this.argi = i;
+    this.edit(this.args[i]);
+  }
+
+  async substitute(rng, arg, keepFlags) {
+    const b = this.buf;
+    let pat, rep, flags = '', count = 0;
+    const d = arg[0];
+    const parseFlags = (tail) => {
+      const fm = /^([&cegiInp#lr]*)\s*(\d*)\s*$/.exec(tail.trim());
+      if (!fm) throw new VimError(`E488: Trailing characters: ${tail.trim()}`);
+      let f = fm[1];
+      if (f.startsWith('&')) f = (this.lastSub?.flags ?? '') + f.slice(1);
+      return [f, Number(fm[2] || 0)];
+    };
+    if (d && !/[\w\s"|\\&]/.test(d)) {
+      const part = (i) => {
+        let out = '';
+        for (; i < arg.length && arg[i] !== d; i++) {
+          if (arg[i] === '\\' && arg[i + 1] === d) { out += d; i++; }
+          else if (arg[i] === '\\') { out += '\\' + (arg[i + 1] ?? ''); i++; }
+          else out += arg[i];
+        }
+        return [out, i];
+      };
+      let i;
+      [pat, i] = part(1);
+      rep = '';
+      if (i < arg.length) { [rep, i] = part(i + 1); i++; }
+      [flags, count] = parseFlags(arg.slice(i));
+      if (pat === '') {
+        if (!this.lastSearch) throw new VimError('E35: No previous regular expression');
+        pat = this.lastSearch;
+      } else this.lastSearch = pat;
+      rep = tildeRep(rep, this.lastRep);
+      this.lastRep = rep;
+      this.lastSub = { pat, rep, flags };
+    } else {
+      if (!this.lastSub) throw new VimError('E35: No previous regular expression');
+      ({ pat, rep } = this.lastSub);
+      [flags, count] = parseFlags(arg);
+      if (keepFlags) flags = this.lastSub.flags + flags;
+    }
+    let [x, y] = rng;
+    if (count) { x = y; y = Math.min(b.lines.length - 1, x + count - 1); }
+    const re = this.compile(pat, { forceCase: flags.includes('I') ? 'I' : flags.includes('i') ? 'i' : null });
+    const global = flags.includes('g'), confirm = flags.includes('c'), countOnly = flags.includes('n');
+    let subs = 0, linesN = 0, lastLine = -1, all = false, stop = false;
+    for (let l = x; l <= y && !stop; l++) {
+      const line = b.lines[l];
+      let pos = 0, from = 0, out = '', did = false, mm;
+      for (;;) {
+        if (from > line.length) break;
+        re.lastIndex = from;
+        mm = re.exec(line);
+        if (!mm) break;
+        let last = false;
+        if (confirm && !all) {
+          b.lines[l] = out + line.slice(pos); // show what is replaced so far
+          this.incMatch = { l, c: out.length + mm.index - pos, len: mm[0].length };
+          b.cy = l;
+          b.cx = this.incMatch.c;
+          const ans = await this.askChar(`replace with ${rep} (y/n/a/q/l)?`);
+          this.incMatch = null;
+          if (ans === 'q' || ans === ESC || ans === ctrl('C')) { stop = true; break; }
+          if (ans === 'n') { from = mm.index + Math.max(1, mm[0].length); continue; }
+          if (ans === 'a') all = true;
+          if (ans === 'l') last = true;
+          if (ans !== 'y' && ans !== 'a' && ans !== 'l') { from = mm.index + Math.max(1, mm[0].length); continue; }
+        }
+        out += line.slice(pos, mm.index) + this.expandRep(rep, mm);
+        pos = mm.index + mm[0].length;
+        from = mm[0].length ? pos : pos + 1;
+        subs++;
+        did = true;
+        if (last) { stop = true; break; }
+        if (!global) break;
+      }
+      if (did && !countOnly) {
+        b.lines[l] = line;
+        const parts = (out + line.slice(pos)).split('\n');
+        this.splice(l, 1, parts);
+        l += parts.length - 1;
+        y += parts.length - 1;
+      } else b.lines[l] = line;
+      if (did) { linesN++; lastLine = l; }
+    }
+    if (!subs) {
+      if (flags.includes('e') || this.gstate || confirm) return;
+      throw new VimError(`E486: Pattern not found: ${pat}`);
+    }
+    if (countOnly) return this.info(`${subs} match${subs > 1 ? 'es' : ''} on ${linesN} line${linesN > 1 ? 's' : ''}`);
+    b.cy = lastLine;
+    b.cx = this.firstNonBlank(lastLine);
+    if (subs > 2 && !this.gstate) this.info(`${subs} substitution${subs > 1 ? 's' : ''} on ${linesN} line${linesN > 1 ? 's' : ''}`);
+  }
+
+  expandRep(rep, m) {
+    let out = '', one = null, all = null;
+    const add = (s) => {
+      for (const ch of s) {
+        let c = ch;
+        if (one) { c = one === 'u' ? c.toUpperCase() : c.toLowerCase(); one = null; }
+        else if (all) c = all === 'U' ? c.toUpperCase() : c.toLowerCase();
+        out += c;
+      }
+    };
+    for (let i = 0; i < rep.length; i++) {
+      const ch = rep[i];
+      if (ch === '\\') {
+        const n = rep[++i];
+        if (n === undefined) add('\\');
+        else if (/[0-9]/.test(n)) add(m[Number(n)] ?? '');
+        else if (n === 'n' || n === 'r') out += '\n';
+        else if (n === 't') add('\t');
+        else if (n === 'u' || n === 'l') one = n;
+        else if (n === 'U' || n === 'L') all = n;
+        else if (n === 'e' || n === 'E') { one = null; all = null; }
+        else add(n);
+      } else if (ch === '&') add(m[0]);
+      else if (ch === '\r') out += '\n';
+      else add(ch);
+    }
+    return out;
+  }
+
+  async global(rng, arg, invert) {
+    const b = this.buf;
+    if (this.gstate) throw new VimError('E147: Cannot do :global recursive');
+    const d = arg[0];
+    if (!d || /[\w\s"|\\]/.test(d)) throw new VimError("E146: Regular expressions can't be delimited by letters");
+    let i = 1, pat = '';
+    for (; i < arg.length && arg[i] !== d; i++) {
+      if (arg[i] === '\\' && arg[i + 1] === d) { pat += d; i++; }
+      else if (arg[i] === '\\') { pat += '\\' + (arg[i + 1] ?? ''); i++; }
+      else pat += arg[i];
+    }
+    const cmd = arg.slice(i + 1).trim() || 'p';
+    if (pat) this.lastSearch = pat;
+    else pat = this.lastSearch;
+    if (!pat) throw new VimError('E35: No previous regular expression');
+    const re = this.compile(pat);
+    const [x, y] = rng;
+    const marks = b.lines.map((t, l) => l >= x && l <= y && (matchesIn(t, re).length > 0) !== invert);
+    if (!marks.some(Boolean)) return this.info(`Pattern ${invert ? 'found in every line' : 'not found'}: ${pat}`);
+    this.gstate = { marks, hint: 0 };
+    const printed = [];
+    this.gprint = printed;
+    try {
+      for (;;) {
+        const g = this.gstate;
+        const idx = g.marks.indexOf(true, g.hint);
+        if (idx < 0 || this.done) break;
+        g.marks[idx] = false;
+        g.hint = idx;
+        b.cy = idx;
+        b.cx = 0;
+        await this.ex(cmd);
+      }
+    } finally {
+      this.gstate = null;
+      this.gprint = null;
+    }
+    this.clampCursor(false);
+    if (printed.length) await this.more(printed);
+  }
+
+  setOptions(arg) {
+    if (!arg || arg === 'all') {
+      const lines = [];
+      for (const name of Object.keys(OPTIONS)) {
+        const v = this.opt(name);
+        if (arg !== 'all' && v === OPTIONS[name][1]) continue;
+        lines.push(typeof v === 'boolean' ? `  ${v ? '' : 'no'}${name}` : `  ${name}=${v}`);
+      }
+      if (!lines.length) return;
+      return lines.length === 1 ? this.info(lines[0]) : this.more(['--- Options ---', ...lines]);
+    }
+    for (const p of arg.match(/(?:[^\s\\]|\\.)+/g) || []) {
+      let m = /^(\w+)([+\-^]?=|:)(.*)$/.exec(p);
+      if (m) {
+        const [, nm, opx, val] = m;
+        const full = this.optName(nm);
+        if (!full) { if (IGNORED.has(nm)) continue; throw new VimError(`E518: Unknown option: ${nm}`); }
+        const cur = this.opt(full);
+        let v;
+        if (typeof cur === 'number') {
+          if (!/^-?\d+$/.test(val)) throw new VimError(`E521: Number required after =: ${p}`);
+          const num = Number(val);
+          v = opx === '+=' ? cur + num : opx === '-=' ? cur - num : opx === '^=' ? cur * num : num;
+        } else if (typeof cur === 'boolean') throw new VimError(`E474: Invalid argument: ${p}`);
+        else v = opx === '+=' ? (cur ? cur + ',' : '') + val : val;
+        this.setOpt(full, v);
+        continue;
+      }
+      m = /^(no|inv)?(\w+)([!?&]?)$/.exec(p);
+      if (!m) throw new VimError(`E518: Unknown option: ${p}`);
+      let [, pre = '', nm, suf] = m;
+      let full = this.optName(pre + nm);
+      if (full) pre = '';
+      else full = this.optName(nm);
+      if (!full) {
+        if (IGNORED.has(nm) || IGNORED.has(pre + nm)) continue;
+        throw new VimError(`E518: Unknown option: ${pre + nm}`);
+      }
+      const cur = this.opt(full);
+      if (suf === '?' || (typeof cur !== 'boolean' && !pre && !suf)) {
+        this.info(typeof cur === 'boolean' ? `  ${cur ? '' : 'no'}${full}` : `  ${full}=${cur}`);
+        continue;
+      }
+      if (suf === '&') { this.setOpt(full, OPTIONS[full][1]); continue; }
+      if (typeof cur !== 'boolean') throw new VimError(`E474: Invalid argument: ${p}`);
+      this.setOpt(full, pre === 'inv' || suf === '!' ? !cur : pre !== 'no');
+    }
+  }
+
+  optName(n) {
+    if (n in OPTIONS) return n;
+    for (const [k, [short]] of Object.entries(OPTIONS)) if (short === n) return k;
+    return null;
+  }
+
+  setOpt(name, v) {
+    if (LOCAL.has(name)) this.buf.lo[name] = v;
+    this.o[name] = v;
+    if (name === 'filetype') this.setFiletype(v);
+    if (name === 'mouse') this.applyMouse();
+    if (name === 'hlsearch' && v) this.noh = false;
+  }
+
+  mapCmd(full, arg, bang) {
+    const modes = {
+      map: 'nvo', noremap: 'nvo', nmap: 'n', nnoremap: 'n', vmap: 'v', vnoremap: 'v', xmap: 'v', xnoremap: 'v',
+      omap: 'o', onoremap: 'o', imap: 'i', inoremap: 'i', cmap: 'c', cnoremap: 'c', unmap: 'nvo', nunmap: 'n',
+      vunmap: 'v', iunmap: 'i', mapclear: 'nvo',
+    }[full];
+    const ms = bang && /^(map|noremap|unmap|mapclear)$/.test(full) ? 'ic' : modes;
+    if (full === 'mapclear') { for (const m of ms) this.maps[m].clear(); return; }
+    let a = arg;
+    while (/^<(silent|buffer|nowait|unique|special|script)>\s*/i.test(a)) a = a.replace(/^<\w+>\s*/, '');
+    if (/^<expr>/i.test(a)) {
+      if (this.sourcing) return;
+      throw new VimError('E319: Sorry, <expr> mappings are not available in this version');
+    }
+    const list = (filter) => {
+      const lines = [];
+      for (const m of ms) for (const v of this.maps[m].values()) if (!filter || v.text.startsWith(filter)) lines.push(`${m}  ${v.text}`);
+      return lines.length ? this.more(lines) : this.info('No mapping found');
+    };
+    if (!a) return list(null);
+    const sp = a.search(/\s/);
+    const lhsText = sp < 0 ? a : a.slice(0, sp), rhsText = sp < 0 ? '' : a.slice(sp).trimStart();
+    const lhs = parseKeys(lhsText, this.leader);
+    if (full.endsWith('unmap')) {
+      let found = false;
+      for (const m of ms) found = this.maps[m].delete(lhs.join('\0')) || found;
+      if (!found) throw new VimError('E31: No such mapping');
+      return;
+    }
+    if (!rhsText) return list(lhsText);
+    const rhs = parseKeys(rhsText, this.leader);
+    for (const m of ms) this.maps[m].set(lhs.join('\0'), { lhs, rhs, text: `${lhsText.padEnd(12)} ${rhsText}` });
+  }
+
+  showRegisters() {
+    const cols = this.sys.tty.cols;
+    const lines = ['Type Name Content'];
+    const names = ['"', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', ...'abcdefghijklmnopqrstuvwxyz', '-', '.', ':', '%', '/', '+'];
+    for (const r of names) {
+      const v = r === ':' ? (this.lastEx && { lines: [this.lastEx], line: false })
+        : r === '/' ? (this.lastSearch && { lines: [this.lastSearch], line: false })
+        : r === '%' ? (this.buf.name && { lines: [this.buf.name], line: false })
+        : this.regs[r];
+      if (!v) continue;
+      const text = showCtrl(v.lines.join('\n') + (v.line ? '\n' : '')).replace(/\^J/g, '^J');
+      lines.push(`  ${v.line ? 'l' : 'c'}  "${r}   ${text}`.slice(0, cols - 1));
+    }
+    return this.more(lines);
+  }
+
+  help(topic) {
+    if (!this.buf.help) this.bufStack.push(this.buf);
+    const b = this.newBuffer('help.txt');
+    b.lines = HELP.split('\n');
+    b.help = true;
+    b.lo.filetype = 'help';
+    this.buf = b;
+    if (topic) {
+      const t = topic.toLowerCase();
+      const l = b.lines.findIndex((s) => s.toLowerCase().includes(t));
+      if (l < 0) throw new VimError(`E149: Sorry, no help for ${topic}`);
+      b.cy = l;
+      b.top = l;
+    }
+    this.info('"help.txt" [readonly]  (:q to close it)');
+  }
+
+  // ------------------------------------------------------------ the shell
+
+  async shell(cmd, { input = null, capture = false } = {}) {
+    const sys = this.sys, b = this.buf;
+    cmd = cmd.replace(/(\\?)%/g, (m, esc) => (esc ? '%' : b.name || ''));
+    if (capture) {
+      let out = '';
+      const sink = { isTTY: false, write: (s) => { out += s; } };
+      const src = { isTTY: false, read: async () => { const t = input; input = null; return t; } };
+      const code = await sys.exec(['sh', '-c', cmd], { stdin: src, stdout: sink, stderr: sink });
+      return { out, code };
+    }
+    // a command that uses the terminal: leave the screen to it
+    this.release();
+    this.away = true;
+    sys.tty.write('\x1b[?1000l\x1b[?1006l\x1b[?2004l\x1b[0 q\x1b[?1049l');
+    if (this.modified()) sys.tty.write('[No write since last change]\r\n');
+    sys.tty.write(`:!${cmd}\r\n`);
+    let code = 0;
+    try {
+      code = await sys.exec(['sh', '-c', cmd]);
+    } finally {
+      sys.tty.write(code ? `\r\nshell returned ${code}\r\n` : '\r\n');
+      sys.tty.write('\x1b[32mPress ENTER or type command to continue\x1b[0m');
+      this.grab();
+    }
+    const k = await this.rawKey(false);
+    this.away = false;
+    sys.tty.write('\x1b[?1049h\x1b[?2004h');
+    this.applyMouse();
+    this.setCursorShape();
+    if (k === ':') this.backQ.unshift(':');
+    return { code };
+  }
+
+  // ------------------------------------------------------------ ~/.vimrc
+
+  async sourceVimrc() {
+    const fs = this.sys.fs, home = this.sys.env.HOME || '/home/student';
+    for (const p of [`${home}/.vimrc`, `${home}/.vim/vimrc`]) if (fs.isFile(p)) return this.sourceFile(p);
+    return [];
+  }
+
+  async sourceFile(path) {
+    const errors = [];
+    const joined = [];
+    for (const l of this.sys.fs.readFile(path).split('\n')) {
+      // a line starting with \ continues the line before
+      if (/^\s*\\/.test(l) && joined.length) joined[joined.length - 1].text += l.replace(/^\s*\\/, '');
+      else joined.push({ text: l, n: joined.length + 1 });
+    }
+    this.sourcing = true;
+    let inFunction = false;
+    try {
+      for (const { text, n } of joined) {
+        const line = text.trim();
+        if (!line || line.startsWith('"')) continue;
+        if (inFunction) { if (/^endf/.test(line)) inFunction = false; continue; }
+        if (/^fu(n(c(t(i(o(n)?)?)?)?)?)?!?\s/.test(line)) { inFunction = true; continue; }
+        try {
+          await this.ex(line);
+        } catch (e) {
+          if (!(e instanceof VimError)) throw e;
+          errors.push(`line ${String(n).padStart(4)}:`, e.message);
+        }
+      }
+    } finally {
+      this.sourcing = false;
+    }
+    if (errors.length) errors.unshift(`Error detected while processing ${path}:`);
+    return errors;
+  }
+}
+
+const HELP = `VIM HELP (THE WEBTERM VERSION)
+
+  :q              close this help
+  j k  CTRL-D     move down, up, half a screen down
+  /word           search for "word" (n: the next one)
+
+Vim is a modal editor: the keys do different things in each mode.
+  NORMAL mode     where you start. Keys are commands: move, delete, copy...
+  INSERT mode     i a o ... Keys type text. Esc goes back to normal mode.
+  VISUAL mode     v V. Select text, then apply an operator (d, y, >...).
+  COMMAND line    : then a command and Enter.
+
+QUITTING AND SAVING
+  :w              write (save) the file        :w name   write to "name"
+  :q              quit                         :q!       quit, losing the changes
+  :wq  :x  ZZ     write and quit               ZQ        quit without writing
+
+MOVING (a number before repeats: 3j, 5w)
+  h j k l         left, down, up, right (or the arrows)
+  w b e ge        next word, back a word, end of word, end of the word before
+  W B E gE        the same with WORDS (everything between blanks)
+  0 ^ $ g_        start of line, first non-blank, end of line, last non-blank
+  gg G  5G  :5    first line, last line, line 5
+  { }             previous / next paragraph (an empty line)
+  %               the matching ( ) [ ] { }       50%  the middle of the file
+  f t F T ; ,     find a character in the line (t: just before it), repeat
+  H M L           top, middle, bottom of the screen
+  CTRL-D CTRL-U   half a screen down / up       CTRL-F CTRL-B  a screen
+  CTRL-E CTRL-Y   scroll one line                zz zt zb  cursor line in the
+                                                 middle / top / bottom
+  /text  ?text    search forward / backward      n N  next / previous match
+  * #             search the word under the cursor
+  m{a-z}          set a mark                     \`{a-z} '{a-z}  go to it
+  \`\` ''           back to where you jumped from  CTRL-O CTRL-I  older / newer place
+
+INSERTING TEXT
+  i a             insert before / after the cursor
+  I A             insert at the start / the end of the line
+  o O             open a new line below / above
+  s S             replace a character / the whole line
+  R               replace mode: what you type overwrites
+  gi              insert where you inserted last
+In insert mode:
+  Esc             back to normal mode (also CTRL-C or CTRL-[)
+  CTRL-W CTRL-U   delete the word / the line before the cursor
+  CTRL-N CTRL-P   complete the word with the words of the file
+  CTRL-R x        insert the content of register x
+  CTRL-T CTRL-D   indent / unindent the line
+  CTRL-O cmd      run one normal mode command
+
+OPERATORS: an operator, then a motion or a text object
+  d               delete (cut)              c   change (delete, then insert)
+  y               yank (copy)               > < indent / unindent
+  g~ gu gU        switch case, lower case, upper case
+  !               filter through a command (see :!)
+Doubled, the operator works on lines: dd cc yy >> << guu gUU (5dd: 5 lines)
+  x X             delete the character under / before the cursor
+  D C Y           delete / change to the end of the line, yank the line
+Examples: dw  d$  d3j  dG  dfx  ct)  y/end<CR>  gUw  >}
+Text objects (after an operator, or in visual mode):
+  iw aw  iW aW    a word (aw: with the blank after it)
+  ip ap           a paragraph
+  i" a"  i' a'    a string in quotes (i: inside, a: with the quotes)
+  i( a(  i[ a[  i{ a{  i< a<   inside / around brackets (ib = i(, iB = i{)
+Examples: ciw  di(  ya"  >ip  ci{  dap
+
+MORE COMMANDS
+  p P             put (paste) after / before the cursor
+  "x              before a command: use register x (a-z, 0-9, +, _)
+                  "ayy copies a line into a, "ap puts it, "+y copies to
+                  the clipboard of the computer, "_d deletes into nothing
+  u  CTRL-R       undo, redo
+  .               repeat the last change (5. : with the count 5)
+  J gJ            join lines (gJ: without a space)
+  r x             replace the character with x
+  ~               switch the case of the character
+  CTRL-A CTRL-X   add / subtract 1 to the number at the cursor
+  q{a-z} ... q    record a macro             @{a-z}  play it   @@  again
+  K               the manual page of the word under the cursor
+  gf              edit the file whose name is under the cursor
+  CTRL-G          the file name and the position
+  CTRL-^          the file edited before (:e #)
+
+VISUAL MODE
+  v V             select characters / whole lines (again: stop)
+  gv              select the last selection again
+  o               go to the other end of the selection
+Then: d x y c s > < ~ u U J r p I A  or  : for a command on the lines.
+
+THE COMMAND LINE
+Type : then the command and Enter. Esc cancels. Tab completes command,
+option and file names. Up and Down: the commands typed before.
+  :w [file]  :sav file  :e file  :e!  :e #  :r file  :enew
+  :n :N            the next / previous file (vim a.py b.py)
+  :{range}s/pattern/replacement/[g][c][i]   substitute
+          g: every match of the line, c: ask each time, i: ignore case
+  Ranges: 5  5,10  .  $  %  'a  '<,'>  .,+3  /pattern/
+          (% is the whole file: :%s/old/new/g)
+  :g/pattern/cmd   run cmd on the lines matching (:v on the others)
+                   :g/^$/d  delete empty lines, :g/^/m0  reverse the file
+  :{range}d [x]  :{range}y [x]  :pu [x]   delete, yank, put lines
+  :{range}m {line}  :{range}t {line}      move, copy lines (0: the top)
+  :{range}j  :{range}>  :{range}<          join, indent, unindent
+  :{range}normal {keys}                   run normal mode keys on each line
+  :{range}sort [n] [i] [u]   sort (n: by number, i: ignore case, u: unique)
+  :noh             hide the highlighted matches until the next search
+  :reg  :marks     show the registers, the marks
+  :!cmd            run a shell command (% is the file name): :!python %
+  :{range}!cmd     filter lines through a command: :%!sort
+  :r !cmd          insert the output of a command
+  :set ...         options (see below)
+  :map :nnoremap :inoremap :vnoremap ...   mappings, e.g. :inoremap jk <Esc>
+  :help word       this help, at the first line about "word"
+
+PATTERNS (Vim regular expressions)
+  .  *  ^  $  [abc]  [^a-z]        as usual
+  \\(group\\)  \\|  \\+  \\?  \\{n,m}     need a backslash in Vim
+  \\<word\\>                         whole words
+  \\s \\d \\w \\a                      blank, digit, word character, letter
+  \\v at the start: "very magic": ( ) | + ? { < > need no backslash
+  \\c \\C            ignore / match case
+  \\zs \\ze          where the match starts / ends
+In the replacement: & is the match, \\1 the group 1, \\r a line break,
+\\u \\U \\l \\L change the case.
+
+OPTIONS (:set name, :set noname, :set name=value, :set name?)
+  number nu        line numbers           relativenumber rnu
+  tabstop ts       width of a tab         shiftwidth sw   width of an indent
+  expandtab et     spaces, not tabs       softtabstop sts
+  autoindent ai    keep the indentation   ignorecase ic   smartcase scs
+  hlsearch hls     highlight the matches  incsearch is    search as you type
+  wrap             long lines on several rows           wrapscan ws
+  scrolloff so     lines kept above and below the cursor
+  list             show tabs and line ends               ruler  showcmd  showmode
+  filetype ft      language (python, c, javascript, json, sh, wat, toml, markdown, vim)
+  syntax           on / off (also :syntax on, :syntax off)
+  mouse            =a: the wheel scrolls, a click moves the cursor
+  clipboard        =unnamed: every yank also goes to the clipboard
+  timeoutlen tm    how long to wait for the rest of a mapping (ms)
+Python files get expandtab shiftwidth=4 softtabstop=4, like in Vim.
+
+~/.vimrc
+Read when vim starts: one command per line, without the ":". For example:
+  set number
+  set expandtab shiftwidth=4
+  set hlsearch ignorecase smartcase
+  inoremap jk <Esc>
+  let mapleader = " "
+  nnoremap <leader>w :w<CR>
+Vim script (functions, if, autocmd) and plugins are skipped.
+
+SYNTAX HIGHLIGHTING
+Python, C, JavaScript, JSON, shell, WebAssembly text (.wat), TOML,
+Markdown and vim script. The colors are those of the terminal color
+scheme: change them with the colorscheme command (outside vim).
+
+NOT IN THIS VERSION
+Windows and tabs (:split), block selection (CTRL-V), folds, the undo
+tree, vim script, plugins, sentence motions ( ), and many options.
+`;

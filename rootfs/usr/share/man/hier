@@ -16,7 +16,8 @@ All the files form one tree, starting at the root, /.
 /tmp         temporary files
 /usr         more system files:
 /usr/include C header files (stdio.h...), for cc
-/usr/lib     libraries: code already compiled, for cc
+/usr/lib     libraries: code already compiled, for cc, and
+             Python libraries in /usr/lib/python3
 /usr/src     source code of the WebAssembly programs
 /usr/share   data used by programs: man pages, images...
 /var         files from the web server, read-only (see mount)

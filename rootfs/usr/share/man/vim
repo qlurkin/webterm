@@ -1,0 +1,49 @@
+NAME
+vim - a text editor in the style of Vim, with syntax highlighting
+
+SYNOPSIS
+vim [+N] [FILE]...
+vi [FILE]...
+
+DESCRIPTION
+Vim is a modal editor: in normal mode the keys are commands (move,
+delete, copy...), in insert mode they type text. You start in normal
+mode: press i to type, Esc to come back, then :w Enter to save and
+:q Enter to quit (:q! quits without saving).
+Inside vim, :help shows everything this version understands.
+
+With several files, :n and :N go to the next and previous one.
+
+OPTIONS
++N     Start at line N (+ alone: the last line).
++/text Start at the first line containing "text".
+
+FIRST STEPS
+i  type before the cursor     Esc  back to normal mode
+h j k l  move (or the arrows) w b  word by word
+dd  delete a line             p    put it back (after the cursor)
+u   undo                      .    repeat the last change
+/word  search                 :%s/old/new/g  replace everywhere
+
+SYNTAX HIGHLIGHTING
+Python, C, JavaScript, JSON, shell, WebAssembly text (.wat), TOML,
+Markdown and vim script, recognised by the file name (or the #! line).
+The colors come from the terminal color scheme (see colorscheme).
+
+FILES
+~/.vimrc   commands run when vim starts, one per line, for example:
+             set number
+             set hlsearch ignorecase smartcase
+             inoremap jk <Esc>
+
+NOT IN THIS VERSION
+Windows and tabs, block selection (CTRL-V), folds, vim script and
+plugins.
+
+EXAMPLES
+vim hello.py
+vim +10 hello.c
+vi ~/.vimrc
+
+SEE ALSO
+nano(1), python(1), cc(1)
