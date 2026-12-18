@@ -2,23 +2,22 @@
 // published: a folder of a GitHub Pages repository, or public/webterm/ of a
 // Solid (Vite) project.
 //
-//   npm run export -- FOLDER [--no-var]
+//   npm run export -- FOLDER
 //
-// It rebuilds rootfs.json and var/index.txt first. Files already in FOLDER are
-// replaced; other files there are left alone. --no-var does not copy var/
-// (when the exercises in FOLDER/var are managed there).
+// It rebuilds rootfs.json first. Files already in FOLDER are replaced; other
+// files there are left alone. var/ is never touched, neither here nor in
+// FOLDER: its content is managed by hand (see "Adding files without
+// rebuilding: var/" in the README).
 import { cp, mkdir, writeFile, readdir } from 'node:fs/promises';
 import { join, resolve, relative, dirname, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildImage } from './build.mjs';
-import { varIndex } from './var-index.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
-const noVar = args.includes('--no-var');
 const target = args.find((a) => !a.startsWith('--'));
 if (!target) {
-  console.error('usage: npm run export -- FOLDER [--no-var]');
+  console.error('usage: npm run export -- FOLDER');
   process.exit(2);
 }
 const DEST = resolve(target);
@@ -30,11 +29,9 @@ if (!inside || (!inside.startsWith('..') && !isAbsolute(inside))) {
 
 const image = await buildImage();
 await writeFile(join(ROOT, 'rootfs.json'), JSON.stringify(image));
-await mkdir(join(ROOT, 'var'), { recursive: true });
-await writeFile(join(ROOT, 'var', 'index.txt'), await varIndex());
 
 const skip = (src) => !/[\\/](\.DS_Store|\.gitkeep)$/.test(src);
-const items = ['index.html', 'style.css', 'coi-sw.js', 'rootfs.json', 'src', ...(noVar ? [] : ['var'])];
+const items = ['index.html', 'style.css', 'coi-sw.js', 'rootfs.json', 'src'];
 await mkdir(DEST, { recursive: true });
 for (const item of items) {
   await cp(join(ROOT, item), join(DEST, item), { recursive: true, force: true, filter: skip });

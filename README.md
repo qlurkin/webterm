@@ -32,9 +32,11 @@ works at the root of a site or in any subfolder (all its paths are relative).
    npm run export -- ../<user>.github.io/webterm
    ```
 
-   This rebuilds `rootfs.json` and `var/index.txt`, then copies the only files the site needs:
-   `index.html`, `style.css`, `coi-sw.js`, `rootfs.json`, `src/` and `var/`.
-   (By hand: run `npm run build` and `npm run var`, and copy the same files.)
+   This rebuilds `rootfs.json`, then copies the only files the site needs:
+   `index.html`, `style.css`, `coi-sw.js`, `rootfs.json` and `src/`.
+   (By hand: run `npm run build` and copy the same files.) It never touches `var/`,
+   neither in WebTerm nor in the destination: put your files for `/var` there yourself
+   (see below).
 2. **Publish:** commit and push that repository. If GitHub Pages is not enabled yet:
    *Settings → Pages → Build and deployment → Deploy from a branch*, choose the branch
    and `/ (root)`.
@@ -69,10 +71,10 @@ examples/fizzbuzz.py
 data/cities.csv
 ```
 
-Regenerate it with `npm run var`, or edit it by hand (for example in GitHub's web
-editor). The dev server and `npm run export` regenerate it automatically. To manage the
-exercises directly in the published folder, export with `--no-var` so that its `var/`
-is left alone. Without `var/index.txt` there is simply no `/var`.
+Edit it by hand (for example in GitHub's web editor), or regenerate it with `npm run var`.
+The dev server serves it as it is (when there is no `var/index.txt`, it lists all the files of
+`var/`, without writing the file). `npm run export` does not copy `var/`: copy it, or
+manage it directly in the published folder. Without `var/index.txt` there is simply no `/var`.
 Students can read, run and copy these files (`mount` shows the mounts), and Python
 can `open()` them, but any change gives `Read-only file system`.
 

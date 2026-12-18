@@ -3,9 +3,11 @@
 // It sends the headers that make the page "cross-origin isolated" (needed for
 // SharedArrayBuffer) and rebuilds rootfs.json from rootfs/ on every page load,
 // so edits to rootfs/ show up after a reload. var/index.txt (the list of the
-// files mounted at /var) is also regenerated on each load.
+// files mounted at /var) is served as it is; only when it does not exist, a
+// list of the files of var/ is served instead (the file is not written).
 import { createServer } from 'node:http';
 import { readFile, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { join, extname, normalize, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildImage } from './tools/build.mjs';
@@ -36,11 +38,10 @@ createServer(async (req, res) => {
       res.end(json);
       return;
     }
-    if (path === '/var/index.txt') {
-      const text = await varIndex();
-      await writeFile(join(ROOT, 'var', 'index.txt'), text).catch(() => {});
+    if (path === '/var/index.txt' && !existsSync(join(ROOT, 'var', 'index.txt'))) {
+      // no list written by hand: list the files of var/ (without writing the file)
       res.writeHead(200, { ...headers, 'Content-Type': TYPES['.txt'] });
-      res.end(text);
+      res.end(await varIndex());
       return;
     }
     const file = normalize(join(ROOT, path));
