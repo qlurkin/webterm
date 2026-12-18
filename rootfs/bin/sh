@@ -1,7 +1,9 @@
 #!js
-// sh - run a shell script (a file containing commands, one per line)
+// sh - run a shell script (a file of commands)
 // usage: sh FILE [ARG]...
-//        sh -c 'COMMANDS'
+//        sh -c 'COMMANDS' [NAME [ARG]...]
+// In the script, $1, $2... are the arguments, $# how many there are, "$@" all
+// of them. With -c, NAME is $0, the name used in error messages.
 // A script starting with the line #!/bin/sh can also be run directly
 // after making it executable: chmod +x script.sh  then  ./script.sh
 export default async function main(sys) {
@@ -9,7 +11,7 @@ export default async function main(sys) {
   if (!sys.shell) return 1;
   if (args[0] === '-c') {
     if (args.length < 2) { sys.stderr.write('sh: -c: option requires an argument\n'); return 2; }
-    return sys.shell.runScript(args[1], ['sh', ...args.slice(2)]);
+    return sys.shell.runScript(args[1], args.length > 2 ? args.slice(2) : ['sh']);
   }
   if (!args.length) { sys.stderr.write('usage: sh FILE [ARG]...  or  sh -c COMMANDS\n'); return 2; }
   let text;

@@ -1,0 +1,25 @@
+NAME
+uniq - remove repeated lines
+
+SYNOPSIS
+uniq [-c] [-d] [-u] [-i] [FILE]
+
+DESCRIPTION
+Print the lines, but only once when the same line is repeated several
+times in a row. Lines must FOLLOW each other to count as repeated:
+that is why uniq usually comes after sort.
+
+OPTIONS
+-c    Print how many times each line appears.
+-d    Print only the lines that are repeated.
+-u    Print only the lines that are not repeated.
+-i    Ignore the difference between upper and lower case.
+
+EXAMPLES
+sort names.txt | uniq
+sort names.txt | uniq -d                  names that appear twice
+tr -cs '[:alpha:]' '\n' < poem.txt | sort | uniq -c | sort -n
+                                          how often each word is used
+
+SEE ALSO
+sort(1), tr(1)

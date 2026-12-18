@@ -1,0 +1,35 @@
+#!js
+// uniq - remove repeated lines that follow each other
+// usage: uniq [-c] [-d] [-u] [-i] [FILE]
+//   -c  print how many times each line is repeated
+//   -d  print only the lines that are repeated
+//   -u  print only the lines that are not repeated
+//   -i  ignore the difference between upper and lower case
+// Only lines that FOLLOW each other count as repeated: use sort first.
+//   sort words.txt | uniq -c | sort -n      how often is each word used?
+export default async function main(sys) {
+  let opts, args;
+  try { ({ opts, args } = sys.getopt(sys.argv.slice(1), 'cdui')); }
+  catch (e) { sys.stderr.write(`uniq: ${e.message}\n`); return 2; }
+  if (args.length > 1) { sys.stderr.write('usage: uniq [-c] [-d] [-u] [-i] [FILE]\n'); return 2; }
+  let text;
+  try {
+    text = args.length && args[0] !== '-' ? sys.fs.readFile(args[0]) : await sys.stdin.readAll();
+  } catch (e) {
+    sys.stderr.write(`uniq: ${args[0]}: ${e.reason || e.message}\n`);
+    return 1;
+  }
+  const lines = text.split('\n');
+  if (lines[lines.length - 1] === '') lines.pop();
+  const same = (a, b) => (opts.i ? a.toLowerCase() === b.toLowerCase() : a === b);
+  for (let i = 0; i < lines.length;) {
+    let j = i + 1;
+    while (j < lines.length && same(lines[j], lines[i])) j++;
+    const n = j - i;
+    if ((!opts.d || n > 1) && (!opts.u || n === 1)) {
+      sys.stdout.write((opts.c ? String(n).padStart(7) + ' ' : '') + lines[i] + '\n');
+    }
+    i = j;
+  }
+  return 0;
+}

@@ -14,7 +14,7 @@ const ROOTFS = join(ROOT, 'rootfs');
 // Repair commands that can never be removed or changed, so that a student can
 // always recover, even after "rm -r /bin". They stay usable when PATH is broken
 // too, by typing their full path: /bin/factory-reset
-const PROTECTED = new Set(['/bin/factory-reset', '/bin/resetfs']);
+const PROTECTED = new Set(['/bin/factory-reset', '/bin/resetfs', '/dev/null']);
 
 async function walk(dir, out = []) {
   for (const name of (await readdir(dir)).sort()) {

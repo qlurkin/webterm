@@ -1,0 +1,17 @@
+NAME
+basename - the last part of a path
+
+SYNOPSIS
+basename PATH [SUFFIX]
+
+DESCRIPTION
+Print PATH without its directories. With SUFFIX, also remove it from
+the end.
+
+EXAMPLES
+basename /home/student/notes.txt        notes.txt
+basename notes.txt .txt                 notes
+for f in *.txt; do cp "$f" "$(basename "$f" .txt).bak"; done
+
+SEE ALSO
+dirname(1)

@@ -1,0 +1,16 @@
+#!js
+// dirname - the directory part of a path
+// usage: dirname PATH
+// Removes the last part: dirname /home/student/notes.txt gives /home/student,
+// and dirname notes.txt gives . (the current directory).
+export default async function main(sys) {
+  const path = sys.argv[1];
+  if (path === undefined || sys.argv.length > 2) { sys.stderr.write('usage: dirname PATH\n'); return 1; }
+  let p = path.replace(/\/+$/, '');
+  if (p === '') { sys.stdout.write(path.startsWith('/') ? '/\n' : '.\n'); return 0; }
+  const i = p.lastIndexOf('/');
+  if (i < 0) p = '.';
+  else p = p.slice(0, i).replace(/\/+$/, '') || '/';
+  sys.stdout.write(p + '\n');
+  return 0;
+}

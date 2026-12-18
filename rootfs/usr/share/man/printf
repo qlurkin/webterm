@@ -1,0 +1,30 @@
+NAME
+printf - print formatted text
+
+SYNOPSIS
+printf FORMAT [ARGUMENT]...
+
+DESCRIPTION
+Print FORMAT, where each code starting with % is replaced by the next
+ARGUMENT. Unlike echo, printf adds no newline: write \n. If there are
+more arguments than codes, FORMAT is used again for the rest.
+
+CODES
+%s   text                 %d   whole number
+%f   decimal number       %e   scientific notation
+%x   hexadecimal          %o   octal
+%c   first character      %%   a % sign
+Between % and the letter:
+%5d     width 5, aligned right     %-10s   width 10, aligned left
+%03d    filled with zeros: 007     %.2f    2 decimals
+
+ESCAPES
+\n newline   \t tab   \\ backslash
+
+EXAMPLES
+printf "%s is %d years old\n" Ada 36
+printf "%-10s %5.1f\n" Alice 15.25 Bob 9
+printf "%03d\n" 1 2 3
+
+SEE ALSO
+echo(1)

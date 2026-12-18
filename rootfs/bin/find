@@ -1,0 +1,83 @@
+#!js
+// find - search for files in a directory tree
+// usage: find [DIRECTORY]... [TEST]...
+// Lists every file and directory below DIRECTORY (default: .) that passes
+// all the tests:
+//   -name PATTERN    the name matches PATTERN (* ? [abc]; quote it: "*.py")
+//   -iname PATTERN   the same, ignoring upper/lower case
+//   -type f          only files          -type d   only directories
+//   -maxdepth N      do not go more than N levels down
+//   -mindepth N      skip the first N levels
+//   -empty           empty files and directories
+//   -not TEST        the opposite of TEST (also: ! TEST)
+//   find . -name "*.txt"
+//   find / -type d -name src
+//   wc -l $(find . -name "*.py")
+export default async function main(sys) {
+  const args = sys.argv.slice(1);
+  const roots = [];
+  while (args.length && !args[0].startsWith('-') && args[0] !== '!') roots.push(args.shift());
+  if (!roots.length) roots.push('.');
+
+  const tests = [];
+  let maxdepth = Infinity, mindepth = 0;
+  for (let i = 0; i < args.length; i++) {
+    let negate = false;
+    if (args[i] === '-not' || args[i] === '!') { negate = true; i++; }
+    const t = args[i], v = args[i + 1];
+    const needs = ['-name', '-iname', '-type', '-maxdepth', '-mindepth'];
+    if (needs.includes(t) && v === undefined) { sys.stderr.write(`find: ${t} needs a value\n`); return 1; }
+    let test;
+    if (t === '-name' || t === '-iname') {
+      const re = globToRegExp(v, t === '-iname');
+      test = (e) => re.test(e.name);
+      i++;
+    } else if (t === '-type') {
+      if (v !== 'f' && v !== 'd') { sys.stderr.write('find: -type takes f (file) or d (directory)\n'); return 1; }
+      test = (e) => (v === 'd') === (e.st.type === 'dir');
+      i++;
+    } else if (t === '-maxdepth' || t === '-mindepth') {
+      if (!/^\d+$/.test(v)) { sys.stderr.write(`find: ${t} takes a number\n`); return 1; }
+      if (t === '-maxdepth') maxdepth = Number(v); else mindepth = Number(v);
+      i++;
+      continue;
+    } else if (t === '-empty') {
+      test = (e) => e.st.size === 0;
+    } else {
+      sys.stderr.write(`find: unknown test '${t ?? ''}'\n`);
+      return 1;
+    }
+    tests.push(negate ? (e) => !test(e) : test);
+  }
+
+  let status = 0;
+  const visit = (shown, depth) => {
+    let st;
+    try { st = sys.fs.stat(shown); } catch (e) { sys.stderr.write(`find: '${shown}': ${e.reason || e.message}\n`); status = 1; return; }
+    const entry = { name: shown === '/' ? '/' : shown.replace(/\/+$/, '').split('/').pop(), st };
+    if (depth >= mindepth && tests.every((t) => t(entry))) sys.stdout.write(shown + '\n');
+    if (st.type === 'dir' && depth < maxdepth) {
+      for (const name of sys.fs.readdir(shown).sort()) {
+        visit(shown.endsWith('/') ? shown + name : `${shown}/${name}`, depth + 1);
+      }
+    }
+  };
+  for (const r of roots) visit(r, 0);
+  return status;
+}
+
+function globToRegExp(pattern, ignoreCase) {
+  let re = '';
+  for (let i = 0; i < pattern.length; i++) {
+    const c = pattern[i];
+    if (c === '*') re += '.*';
+    else if (c === '?') re += '.';
+    else if (c === '[') {
+      const j = pattern.indexOf(']', i + 1);
+      if (j < 0) { re += '\\['; continue; }
+      re += '[' + pattern.slice(i + 1, j).replace(/^!/, '^').replace(/\\/g, '\\\\') + ']';
+      i = j;
+    } else re += c.replace(/[.+^${}()|\\]/g, '\\$&');
+  }
+  return new RegExp('^' + re + '$', ignoreCase ? 'i' : '');
+}

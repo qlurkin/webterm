@@ -1,0 +1,84 @@
+#!js
+// printf - print formatted text
+// usage: printf FORMAT [ARGUMENT]...
+// Prints FORMAT, where each % code is replaced by the next ARGUMENT:
+//   %s text   %d whole number   %f decimal number   %x hexadecimal
+//   %o octal  %e scientific     %c first character  %% a % sign
+// Between % and the letter: a width (%5d), - to align left (%-10s),
+// 0 to fill with zeros (%03d), a precision (%.2f: 2 decimals).
+// Escapes: \n newline  \t tab  \\ backslash. Unlike echo, no newline is added.
+// If there are more arguments than codes, FORMAT is used again.
+//   printf "%-10s %5.1f\n" Alice 15.25 Bob 9
+export default async function main(sys) {
+  const [format, ...args] = sys.argv.slice(1);
+  if (format === undefined) { sys.stderr.write('usage: printf FORMAT [ARGUMENT]...\n'); return 1; }
+  let status = 0;
+  let k = 0;
+  let out = '';
+  const next = () => (k < args.length ? args[k++] : undefined);
+  const number = (s, integer) => {
+    if (s === undefined || s === '') return 0;
+    if (/^'./.test(s) || /^"./.test(s)) return s.codePointAt(1); // 'A gives the code of A
+    const v = integer ? Number(s.trim()) : parseFloat(s);
+    if (Number.isNaN(v) || (integer && !Number.isInteger(v)) || !/^\s*[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?\s*$/i.test(s)) {
+      sys.stderr.write(`printf: '${s}': not a ${integer ? 'whole ' : ''}number\n`);
+      status = 1;
+      return integer ? Math.trunc(parseFloat(s) || 0) : parseFloat(s) || 0;
+    }
+    return v;
+  };
+  do {
+    const before = k;
+    out += format.replace(/%([-+ 0#]*)(\d*)(?:\.(\d*))?([sdifeEgGxXocb%])|\\(0[0-7]{0,3}|.)/g, (m, flags, width, prec, conv, esc) => {
+      if (esc !== undefined) return escape(esc);
+      if (conv === '%') return '%';
+      let s;
+      const arg = next();
+      switch (conv) {
+        case 's': s = arg ?? ''; if (prec !== undefined) s = s.slice(0, Number(prec || 0)); break;
+        case 'b': s = (arg ?? '').replace(/\\(0[0-7]{0,3}|.)/g, (x, e) => escape(e)); break;
+        case 'c': s = (arg ?? '').charAt(0); break;
+        case 'd': case 'i': s = sign(Math.trunc(number(arg, true)), flags); break;
+        case 'x': s = Math.trunc(number(arg, true)).toString(16); break;
+        case 'X': s = Math.trunc(number(arg, true)).toString(16).toUpperCase(); break;
+        case 'o': s = Math.trunc(number(arg, true)).toString(8); break;
+        case 'f': s = sign(number(arg).toFixed(prec === undefined ? 6 : Number(prec || 0)), flags); break;
+        case 'e': case 'E': {
+          s = number(arg).toExponential(prec === undefined ? 6 : Number(prec || 0)).replace(/e([-+])(\d)$/, 'e$10$2');
+          s = sign(conv === 'E' ? s.toUpperCase() : s, flags);
+          break;
+        }
+        case 'g': case 'G': {
+          const v = number(arg);
+          s = String(Number(v.toPrecision(prec === undefined ? 6 : Math.max(1, Number(prec || 1)))));
+          s = sign(conv === 'G' ? s.toUpperCase() : s, flags);
+          break;
+        }
+      }
+      const w = Number(width || 0);
+      if (s.length >= w) return s;
+      if (flags.includes('-')) return s.padEnd(w);
+      if (flags.includes('0') && /[dioxXfeEgG]/.test(conv)) {
+        const neg = /^[-+ ]/.test(s) ? s[0] : '';
+        return neg + s.slice(neg.length).padStart(w - neg.length, '0');
+      }
+      return s.padStart(w);
+    });
+    if (k === before) break; // the format uses no argument: print it once
+  } while (k < args.length);
+  sys.stdout.write(out);
+  return status;
+}
+
+function sign(s, flags) {
+  s = String(s);
+  if (s.startsWith('-')) return s;
+  if (flags.includes('+')) return '+' + s;
+  if (flags.includes(' ')) return ' ' + s;
+  return s;
+}
+
+function escape(e) {
+  if (e[0] === '0' && e.length > 1) return String.fromCharCode(parseInt(e.slice(1), 8));
+  return { n: '\n', t: '\t', r: '\r', a: '\x07', '\\': '\\', '"': '"', "'": "'", 0: '\0' }[e] ?? '\\' + e;
+}

@@ -1,0 +1,34 @@
+NAME
+tr - replace or delete characters
+
+SYNOPSIS
+tr [-c] [-s] SET1 SET2
+tr [-c] -d SET1
+tr -s SET1
+
+DESCRIPTION
+Read the standard input and replace each character of SET1 by the
+character at the same place in SET2 (a by A, b by B...). tr only reads
+the standard input: use < file or a pipe.
+
+OPTIONS
+-d    Delete the characters of SET1.
+-s    Squeeze: replace repeated characters by a single one.
+-c    Use all the characters that are NOT in SET1.
+
+SETS
+abc        the characters a, b and c
+a-z        a range: all the letters from a to z
+\n \t     newline, tab
+[:lower:] [:upper:] [:alpha:] [:digit:] [:alnum:] [:space:] [:punct:]
+           classes: lowercase, uppercase, letters, digits, letters and
+           digits, spaces, punctuation
+
+EXAMPLES
+tr a-z A-Z < poem.txt                  in capitals
+tr -d '[:digit:]' < notes.txt          without digits
+tr -s ' ' < notes.txt                  one space instead of several
+tr -cs '[:alpha:]' '\n' < poem.txt     one word per line
+
+SEE ALSO
+sort(1), uniq(1)

@@ -1,0 +1,25 @@
+NAME
+seq - print a sequence of numbers
+
+SYNOPSIS
+seq [-s SEP] [-w] LAST
+seq [-s SEP] [-w] FIRST LAST
+seq [-s SEP] [-w] FIRST STEP LAST
+
+DESCRIPTION
+Print the numbers from FIRST (default 1) to LAST, adding STEP (default
+1) each time, one per line. Decimal and negative numbers work too.
+
+OPTIONS
+-s SEP    Separate the numbers with SEP instead of a newline.
+-w        The same width for all numbers, with zeros in front.
+
+EXAMPLES
+seq 5
+seq 0 10 100
+seq 5 -1 1
+seq -s + 1 10                    1+2+...+10
+for i in $(seq 3); do echo "round $i"; done
+
+SEE ALSO
+sh(1)

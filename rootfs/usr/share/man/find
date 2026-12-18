@@ -1,0 +1,30 @@
+NAME
+find - search for files in a directory tree
+
+SYNOPSIS
+find [DIRECTORY]... [TEST]...
+
+DESCRIPTION
+Go through DIRECTORY (default: the current directory) and everything
+below it, and print the path of each file and directory that passes
+all the TESTs.
+
+TESTS
+-name PATTERN    The name matches PATTERN, with * ? [abc] as for the
+                 shell. Quote it, or the shell replaces it first:
+                 find . -name "*.py"
+-iname PATTERN   The same, ignoring upper and lower case.
+-type f          Only files.          -type d    Only directories.
+-maxdepth N      Do not go more than N levels down.
+-mindepth N      Do not print the first N levels.
+-empty           Empty files and directories.
+-not TEST        The opposite of TEST (also: ! TEST).
+
+EXAMPLES
+find . -name "*.txt"
+find / -type d -name src
+find ~ -type f -empty
+wc -l $(find . -name "*.py")
+
+SEE ALSO
+ls(1), tree(1)

@@ -1,0 +1,56 @@
+#!js
+// read - read a line of input into variables
+// usage: read [-p PROMPT] [NAME]...
+// Reads one line from the standard input (the keyboard, a file or a pipe) and
+// puts it in the variable NAME (default: REPLY). With several names, the line
+// is cut into words: one per name, the last name gets the rest of the line.
+// The exit status is 1 at the end of the input, so it works in loops:
+//   while read line; do echo "> $line"; done < notes.txt
+// Like cd, read changes the shell's variables: on a real system it has to be
+// built into the shell. Backslashes are kept as typed (like read -r).
+export default async function main(sys) {
+  const args = sys.argv.slice(1);
+  let prompt = null;
+  const names = [];
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '-p') {
+      prompt = args[++i];
+      if (prompt === undefined) { sys.stderr.write('read: -p needs a prompt\n'); return 2; }
+    } else if (args[i] === '-r') {
+      // backslashes are always kept
+    } else if (/^[A-Za-z_]\w*$/.test(args[i])) {
+      names.push(args[i]);
+    } else {
+      sys.stderr.write(`read: '${args[i]}' is not a valid variable name\n`);
+      return 2;
+    }
+  }
+  if (!names.length) names.push('REPLY');
+
+  if (prompt !== null && sys.tty.isatty(sys.stdin)) sys.stderr.write(prompt);
+  let line;
+  try {
+    line = await sys.stdin.readLine();
+  } catch {
+    return 130; // Ctrl+C
+  }
+  if (line === null) { // end of the input
+    for (const n of names) sys.setenv(n, '');
+    return 1;
+  }
+  line = line.replace(/\n$/, '');
+
+  if (names.length === 1) {
+    sys.setenv(names[0], line.trim());
+  } else {
+    // cut into words; the last variable takes what remains
+    let rest = line.trim();
+    for (let i = 0; i < names.length; i++) {
+      if (i === names.length - 1) { sys.setenv(names[i], rest); break; }
+      const m = rest.match(/^(\S*)\s*(.*)$/s);
+      sys.setenv(names[i], m[1]);
+      rest = m[2];
+    }
+  }
+  return 0;
+}

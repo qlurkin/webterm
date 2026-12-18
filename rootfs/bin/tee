@@ -1,0 +1,23 @@
+#!js
+// tee - copy the input to the screen and to files
+// usage: tee [-a] FILE...
+//   -a  add to the end of the files instead of replacing them
+// Like a T-shaped pipe fitting: the text goes on down the pipe and also into
+// the files.   ls | tee list.txt | wc -l
+export default async function main(sys) {
+  let opts, args;
+  try { ({ opts, args } = sys.getopt(sys.argv.slice(1), 'a')); }
+  catch (e) { sys.stderr.write(`tee: ${e.message}\n`); return 1; }
+  const text = await sys.stdin.readAll();
+  sys.stdout.write(text);
+  let status = 0;
+  for (const f of args) {
+    try {
+      if (opts.a) sys.fs.appendFile(f, text); else sys.fs.writeFile(f, text);
+    } catch (e) {
+      sys.stderr.write(`tee: ${f}: ${e.reason || e.message}\n`);
+      status = 1;
+    }
+  }
+  return status;
+}

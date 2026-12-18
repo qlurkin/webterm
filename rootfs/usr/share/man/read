@@ -1,0 +1,27 @@
+NAME
+read - read a line of input into variables
+
+SYNOPSIS
+read [-p PROMPT] [NAME]...
+
+DESCRIPTION
+Read one line from the standard input and put it in the variable NAME
+(REPLY if no name is given). With several names, the line is cut into
+words: one word per name, and the last name gets the rest of the line.
+
+The exit status is 1 at the end of the input, so read can drive a
+loop. Backslashes are kept as typed.
+
+Like cd, read changes the variables of the shell: on a real system it
+is built into the shell.
+
+OPTIONS
+-p PROMPT    Show PROMPT first (when reading from the keyboard).
+
+EXAMPLES
+read -p "Your name? " name; echo "Hello $name"
+while read line; do echo "> $line"; done < notes.txt
+while read first last; do echo "$last, $first"; done < names.txt
+
+SEE ALSO
+sh(1)

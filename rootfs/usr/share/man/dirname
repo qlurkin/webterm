@@ -1,0 +1,15 @@
+NAME
+dirname - the directory part of a path
+
+SYNOPSIS
+dirname PATH
+
+DESCRIPTION
+Print PATH without its last part.
+
+EXAMPLES
+dirname /home/student/notes.txt         /home/student
+dirname notes.txt                       . (the current directory)
+
+SEE ALSO
+basename(1)

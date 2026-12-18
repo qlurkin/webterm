@@ -1,0 +1,114 @@
+#!js
+// test - check a condition about files, texts or numbers
+// usage: test EXPRESSION
+//        [ EXPRESSION ]
+// The exit status is 0 if the condition is true, 1 if it is false (2 for a
+// mistake), so test is used with if, while, && and ||:
+//   if [ -f notes.txt ]; then echo "it exists"; fi
+// Files:   -e exists  -f is a file  -d is a directory  -s is not empty
+//          -r readable  -w writable  -x executable  A -nt B newer than  A -ot B older
+// Texts:   -z empty  -n not empty  A = B  A != B
+// Numbers: A -eq B (=)  -ne (!=)  -lt (<)  -le (<=)  -gt (>)  -ge (>=)
+// Combine: ! NOT   A -a B AND   A -o B OR   ( ... )
+// "[" is the same program as "test"; it wants a "]" at the end.
+export default async function main(sys) {
+  const name = sys.argv[0].split('/').pop();
+  let args = sys.argv.slice(1);
+  if (name === '[') {
+    if (args[args.length - 1] !== ']') { sys.stderr.write("[: missing ']' at the end\n"); return 2; }
+    args = args.slice(0, -1);
+  }
+  try {
+    return evaluate(sys, args) ? 0 : 1;
+  } catch (e) {
+    sys.stderr.write(`${name}: ${e.message}\n`);
+    return 2;
+  }
+}
+
+const UNARY = new Set(['-e', '-f', '-d', '-s', '-r', '-w', '-x', '-z', '-n']);
+const BINARY = new Set(['=', '==', '!=', '-eq', '-ne', '-lt', '-le', '-gt', '-ge', '-nt', '-ot']);
+
+function evaluate(sys, args) {
+  let pos = 0;
+  const peek = (k = 0) => args[pos + k];
+
+  const or = () => {
+    let v = and();
+    while (peek() === '-o') { pos++; const r = and(); v = v || r; }
+    return v;
+  };
+  const and = () => {
+    let v = not();
+    while (peek() === '-a') { pos++; const r = not(); v = v && r; }
+    return v;
+  };
+  const not = () => {
+    if (peek() === '!' && peek(1) !== undefined) { pos++; return !not(); }
+    return primary();
+  };
+  const primary = () => {
+    const a = peek();
+    if (a === undefined) throw new Error('an argument is missing');
+    if (a === '(' && args.indexOf(')', pos) > pos) {
+      pos++;
+      const v = or();
+      if (peek() !== ')') throw new Error("missing ')'");
+      pos++;
+      return v;
+    }
+    if (BINARY.has(peek(1)) && peek(2) !== undefined) { pos += 3; return binary(sys, a, args[pos - 2], args[pos - 1]); }
+    if (UNARY.has(a) && peek(1) !== undefined) { pos += 2; return unary(sys, a, args[pos - 1]); }
+    pos++;
+    return a !== ''; // a text alone: true if not empty
+  };
+
+  if (!args.length) return false;
+  const v = or();
+  if (pos < args.length) throw new Error(`unexpected '${args[pos]}'`);
+  return v;
+}
+
+function stat(sys, path) {
+  try { return sys.fs.stat(path); } catch { return null; }
+}
+
+function unary(sys, op, x) {
+  if (op === '-z') return x === '';
+  if (op === '-n') return x !== '';
+  const st = stat(sys, x);
+  if (!st) return false;
+  switch (op) {
+    case '-e': case '-r': return true;
+    case '-f': return st.type === 'file';
+    case '-d': return st.type === 'dir';
+    case '-s': return st.type === 'file' ? st.size > 0 : true;
+    case '-w': return !st.immutable && !st.readonly;
+    case '-x': return st.executable;
+  }
+  return false;
+}
+
+function number(x) {
+  if (!/^\s*[-+]?\d+\s*$/.test(x)) throw new Error(`'${x}': a whole number is needed`);
+  return Number(x);
+}
+
+function binary(sys, a, op, b) {
+  switch (op) {
+    case '=': case '==': return a === b;
+    case '!=': return a !== b;
+    case '-eq': return number(a) === number(b);
+    case '-ne': return number(a) !== number(b);
+    case '-lt': return number(a) < number(b);
+    case '-le': return number(a) <= number(b);
+    case '-gt': return number(a) > number(b);
+    case '-ge': return number(a) >= number(b);
+    case '-nt': case '-ot': {
+      const sa = stat(sys, a), sb = stat(sys, b);
+      if (op === '-nt') return !!sa && (!sb || sa.mtime > sb.mtime);
+      return !!sb && (!sa || sa.mtime < sb.mtime);
+    }
+  }
+  return false;
+}

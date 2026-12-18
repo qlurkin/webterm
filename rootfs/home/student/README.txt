@@ -23,7 +23,16 @@ home directory, /home/student).
    img /usr/share/images/landscape.svg     show a picture
    less README.txt   read a long file (Space: next page, q: quit)
 
-3. Creating files
+3. Combining commands
+   The | sign (a "pipe") sends the output of a command into the next one.
+   ls /bin | wc -l              how many commands are there?
+   sort data/numbers.txt -n     sort numbers
+   tr -cs '[:alpha:]' '\n' < data/poem.txt | sort | uniq -c | sort -rn
+                                which words of the poem are the most frequent?
+   Other tools to combine: cut, tr, sort, uniq, head, tail, grep, tee, seq,
+   find, diff. Their manual explains them: man sort
+
+4. Creating files
    mkdir projects    make a directory
    touch notes.txt   make an empty file
    nano notes.txt    edit it (Ctrl+S saves, Ctrl+X quits)
@@ -33,7 +42,7 @@ home directory, /home/student).
    To bring files from your real computer, drag them onto the terminal:
    they are copied into the current directory.
 
-4. Programs are files too
+5. Programs are files too
    ls /bin           every command is a file in /bin
    which ls          where is the program called "ls"?
    cat /bin/pwd      programs here are written in JavaScript...
@@ -41,20 +50,27 @@ home directory, /home/student).
    env               see the environment variables; look at PATH
    echo $PATH        the directories where the shell looks for programs
 
-5. Python
+6. Python
    python hello.py   run a Python program
    python greet.py   a program that asks a question
    python            the interactive interpreter (Ctrl+D to quit)
    nano hello.py     change the program, then run it again!
 
-6. C and WebAssembly
+7. C and WebAssembly
    cc hello.c -o hello   compile a C program...
    ./hello Ada           ...and run it
    wasm2wat hello | less see the WebAssembly the compiler made
    cp /usr/src/hello.wat .   a program written directly in WebAssembly text:
    wat2wasm hello.wat        change it with nano, then translate it again
 
-7. Make your own command
+8. Shell scripts
+   for f in *.py; do echo "$f has $(wc -l < $f) lines"; done
+   n=1; while [ $n -le 3 ]; do echo "turn $n"; n=$((n + 1)); done
+   if [ -f notes.txt ]; then echo found; else echo missing; fi
+   cat count.sh     a script with a loop and a condition: run it with ./count.sh
+   man sh           all the shell's syntax (if, for, while, $(...), $((...)))
+
+9. Make your own command
    mkdir ~/bin
    nano ~/bin/hi            write:  #!/bin/python
                                     print("hi!")
@@ -62,7 +78,7 @@ home directory, /home/student).
    export PATH=$PATH:~/bin  tell the shell to look in ~/bin too
    hi
 
-8. Make it yours
+10. Make it yours
    colorscheme              list the color schemes
    colorscheme dracula      change the colors
    nano ~/.config/webterm.toml   change the colors, font and prompt

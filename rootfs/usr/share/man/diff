@@ -1,0 +1,29 @@
+NAME
+diff - show the differences between two files
+
+SYNOPSIS
+diff [-u] FILE1 FILE2
+
+DESCRIPTION
+Compare the two files line by line and describe how to change FILE1
+into FILE2. The exit status is 0 if the files are the same, 1 if they
+differ, 2 for a problem.
+
+THE NORMAL FORMAT
+2c2         line 2 changed (to line 2 of FILE2)
+5a6,7       after line 5, lines 6 to 7 of FILE2 are added
+8d7         line 8 is deleted
+< line      a line of FILE1
+> line      a line of FILE2
+
+OPTIONS
+-u    The "unified" format, the one of git and of patches: the changes
+      with 3 lines around them, "-" before the removed lines and "+"
+      before the added ones.
+
+EXAMPLES
+cp hello.py hello2.py; nano hello2.py; diff hello.py hello2.py
+diff -u hello.py hello2.py
+
+SEE ALSO
+cp(1)

@@ -16,23 +16,66 @@ SHELL SYNTAX
 'text' "text $VAR"   quoting: spaces stay inside one argument
 $VAR ${VAR} $?       variables; $? is the status of the last command
 $(command)           replaced by what command prints: echo "Today: $(date)"
+$((expression))      arithmetic: $((n + 1)), $((7 / 2)), $((a * (b - 1)))
 ~                    your home directory
 * ? [abc]            file name patterns: *.py, file?.txt
 cmd > file           write the output into file (>> adds to it)
 cmd < file           read the input from file
-cmd 2> file          write the error messages into file
+cmd 2> file          write the error messages into file (2>/dev/null:
+                     throw them away)
 cmd1 | cmd2          the output of cmd1 is the input of cmd2
 cmd1 ; cmd2          one after the other
 cmd1 && cmd2         cmd2 only if cmd1 succeeded
 cmd1 || cmd2         cmd2 only if cmd1 failed
-NAME=value           set a variable
+NAME=value           set a variable (no spaces around =)
 # comment            ignored
+
+Without quotes, a variable is cut into words at its spaces: with
+files="a b", ls $files lists two files. In double quotes it stays one
+word: ls "$files" looks for one file named "a b".
+
+CONDITIONS AND LOOPS
+if COMMANDS; then        runs the block if COMMANDS succeed (status 0)
+  ...                    the condition is often test, written [ ... ]
+elif COMMANDS; then
+  ...
+else
+  ...
+fi
+
+for NAME in WORDS; do    runs the block once for each word, which is
+  ...                    put in the variable NAME
+done
+
+while COMMANDS; do       repeats the block while COMMANDS succeed
+  ...                    (until: while they fail)
+done
+
+break                    leave the loop now (break 2: two loops)
+continue                 go on with the next turn of the loop
+exit [N]                 end the script, with the status N
+
+These can be written on several lines, or on one with ; between the
+parts. An unfinished command at the prompt (an if without fi...) shows
+"> " to ask for the rest. Ctrl+C stops a loop.
+
+SCRIPT ARGUMENTS
+$0   the name of the script      $1 $2 ...   its arguments
+$#   how many arguments          "$@"        all of them, each one a
+                                             separate word
+
+NOT SUPPORTED
+Functions, case, ( ... ) groups, background jobs (&), here-documents
+(<<), and backquotes `...` (write $(...) instead).
 
 EXAMPLES
 sh hello.sh
 sh -c "cd /; ls"
+for f in *.txt; do echo "$f: $(wc -l < $f) lines"; done
+n=1; while [ $n -le 5 ]; do echo $n; n=$((n + 1)); done
+if [ -d data ]; then cd data; else echo "no data here"; fi
 echo "There are $(ls /bin | wc -l) commands"
 wc -l $(ls *.py)
 
 SEE ALSO
-true(1), false(1), env(1), chmod(1)
+test(1), read(1), true(1), false(1), env(1), chmod(1)

@@ -1,0 +1,92 @@
+#!js
+// diff - show the differences between two files
+// usage: diff [-u] FILE1 FILE2
+//   -u  "unified" format: the changed lines with 3 lines around them, with -
+//       in front of the removed lines and + in front of the added ones (the
+//       format of git and of patches)
+// Without -u, each change is described by a line like 3c3 (line 3 changed),
+// 5a6,7 (lines 6-7 added after line 5) or 8d7 (line 8 deleted), followed by
+// the lines: "< " from FILE1, "> " from FILE2.
+// The exit status is 0 if the files are the same, 1 if they differ.
+export default async function main(sys) {
+  const args = sys.argv.slice(1);
+  const unified = args[0] === '-u';
+  if (unified) args.shift();
+  if (args.length !== 2) { sys.stderr.write('usage: diff [-u] FILE1 FILE2\n'); return 2; }
+  const texts = [];
+  for (const f of args) {
+    try {
+      if (f !== '-' && sys.fs.stat(f).binary) { sys.stderr.write(`diff: ${f}: binary file\n`); return 2; }
+      texts.push(f === '-' ? await sys.stdin.readAll() : sys.fs.readFile(f));
+    } catch (e) {
+      sys.stderr.write(`diff: ${f}: ${e.reason || e.message}\n`);
+      return 2;
+    }
+  }
+  const [a, b] = texts.map((t) => { const l = t.split('\n'); if (l[l.length - 1] === '') l.pop(); return l; });
+  if (a.length * b.length > 25e6) { sys.stderr.write('diff: the files are too big\n'); return 2; }
+  const ops = editScript(a, b);
+  if (!ops.some((o) => o.type !== '=')) return 0;
+  sys.stdout.write(unified ? unifiedFormat(ops, args) : normalFormat(ops));
+  return 1;
+}
+
+/** The longest common subsequence, as a list of {type: '=', '-', '+', line, i, j}. */
+function editScript(a, b) {
+  const n = a.length, m = b.length;
+  const L = Array.from({ length: n + 1 }, () => new Int32Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      L[i][j] = a[i] === b[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+    }
+  }
+  const ops = [];
+  let i = 0, j = 0;
+  while (i < n || j < m) {
+    if (i < n && j < m && a[i] === b[j]) { ops.push({ type: '=', line: a[i], i: i++, j: j++ }); }
+    else if (i < n && (j === m || L[i + 1][j] >= L[i][j + 1])) ops.push({ type: '-', line: a[i], i: i++, j });
+    else ops.push({ type: '+', line: b[j], i, j: j++ });
+  }
+  return ops;
+}
+
+function normalFormat(ops) {
+  let out = '';
+  const range = (from, count) => (count > 1 ? `${from + 1},${from + count}` : `${from + 1}`);
+  for (let k = 0; k < ops.length;) {
+    if (ops[k].type === '=') { k++; continue; }
+    const del = [], add = [];
+    const start = ops[k];
+    while (k < ops.length && ops[k].type !== '=') { (ops[k].type === '-' ? del : add).push(ops[k]); k++; }
+    if (del.length && add.length) out += `${range(del[0].i, del.length)}c${range(add[0].j, add.length)}\n`;
+    else if (del.length) out += `${range(del[0].i, del.length)}d${start.j}\n`;
+    else out += `${start.i}a${range(add[0].j, add.length)}\n`;
+    for (const o of del) out += `< ${o.line}\n`;
+    if (del.length && add.length) out += '---\n';
+    for (const o of add) out += `> ${o.line}\n`;
+  }
+  return out;
+}
+
+function unifiedFormat(ops, names) {
+  const CONTEXT = 3;
+  let out = `--- ${names[0]}\n+++ ${names[1]}\n`;
+  const changed = ops.map((o, k) => (o.type !== '=' ? k : -1)).filter((k) => k >= 0);
+  let k = 0;
+  while (k < changed.length) {
+    // a hunk: changes closer than 2*CONTEXT lines are grouped
+    let start = Math.max(0, changed[k] - CONTEXT);
+    let end = changed[k];
+    while (k + 1 < changed.length && changed[k + 1] - end <= 2 * CONTEXT) end = changed[++k];
+    end = Math.min(ops.length - 1, end + CONTEXT);
+    k++;
+    const hunk = ops.slice(start, end + 1);
+    const oldLines = hunk.filter((o) => o.type !== '+').length;
+    const newLines = hunk.filter((o) => o.type !== '-').length;
+    const oldStart = oldLines ? hunk.find((o) => o.type !== '+').i + 1 : hunk[0].i;
+    const newStart = newLines ? hunk.find((o) => o.type !== '-').j + 1 : hunk[0].j;
+    out += `@@ -${oldStart},${oldLines} +${newStart},${newLines} @@\n`;
+    for (const o of hunk) out += (o.type === '=' ? ' ' : o.type) + o.line + '\n';
+  }
+  return out;
+}

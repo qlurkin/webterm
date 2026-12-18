@@ -1,0 +1,27 @@
+NAME
+sort - sort lines of text
+
+SYNOPSIS
+sort [-r] [-n] [-u] [-f] [-k FIELD] [-t SEP] [FILE]...
+
+DESCRIPTION
+Print the lines of the files (or of the standard input) in order.
+Without -f, the order is the one of the character codes: digits, then
+UPPERCASE letters, then lowercase ones (like LC_ALL=C on Linux).
+
+OPTIONS
+-r          Reverse: largest first.
+-n          Compare as numbers: 9 before 10 (as text, "10" < "9").
+-u          Keep only one of identical lines.
+-f          Ignore the difference between upper and lower case.
+-k FIELD    Sort by field number FIELD (1 = first word) to the end.
+-t SEP      Fields are separated by SEP instead of spaces.
+
+EXAMPLES
+sort names.txt
+sort -n -r scores.txt | head -n 3      the three best scores
+sort -t , -k 2 -n marks.csv            by the second column
+ls -l | sort -k 2 -n                   files by size
+
+SEE ALSO
+uniq(1), cut(1)

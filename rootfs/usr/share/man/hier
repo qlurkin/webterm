@@ -6,6 +6,7 @@ All the files form one tree, starting at the root, /.
 
 /            the root of the tree
 /bin         the programs (commands): ls, cat, python...
+/dev         devices; /dev/null throws away what is written to it
 /etc         system settings: hostname, motd (welcome message),
              colorschemes/
 /home        the users' home directories

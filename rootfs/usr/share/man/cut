@@ -1,0 +1,28 @@
+NAME
+cut - keep some columns of each line
+
+SYNOPSIS
+cut -f LIST [-d SEP] [-s] [FILE]...
+cut -c LIST [FILE]...
+
+DESCRIPTION
+Print only some fields (columns separated by a character) or some
+characters of each line.
+
+OPTIONS
+-f LIST    The fields to keep. Fields are separated by tabs, or by SEP.
+-d SEP     The separator of the fields: one character, like , or :
+-s         Skip the lines without separator (otherwise printed whole).
+-c LIST    The characters to keep.
+
+LIST is made of numbers and ranges separated by commas:
+1,3   fields 1 and 3      2-4   2 to 4
+3-    from 3 to the end   -2    1 and 2
+
+EXAMPLES
+cut -d , -f 1 marks.csv                the first column of a CSV file
+cut -d , -f 2- marks.csv               all except the first
+cut -c 1-3 days.txt                    the first 3 letters
+
+SEE ALSO
+tr(1), sort(1)

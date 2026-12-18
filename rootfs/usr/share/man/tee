@@ -1,0 +1,20 @@
+NAME
+tee - copy the input to the screen and to files
+
+SYNOPSIS
+tee [-a] FILE...
+
+DESCRIPTION
+Like a T-shaped pipe fitting: what comes in goes on to the standard
+output, and also into each FILE. Useful to keep an intermediate
+result of a pipeline.
+
+OPTIONS
+-a    Add to the end of the files instead of replacing them.
+
+EXAMPLES
+ls /bin | tee commands.txt | wc -l
+python hello.py | tee -a log.txt
+
+SEE ALSO
+cat(1)

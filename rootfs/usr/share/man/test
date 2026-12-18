@@ -1,0 +1,46 @@
+NAME
+test - check a condition about files, texts or numbers
+
+SYNOPSIS
+test EXPRESSION
+[ EXPRESSION ]
+
+DESCRIPTION
+Check a condition and end with the exit status 0 if it is true, 1 if
+it is false (2 for a mistake). It prints nothing: it is made for if,
+while, && and ||. "[" is another name of test that wants a "]" at the
+end. The spaces around [ and ] are needed: [ -f x ] not [-f x].
+
+FILES
+-e FILE      FILE exists
+-f FILE      FILE is a file           -d FILE   FILE is a directory
+-s FILE      FILE is not empty
+-r FILE      FILE can be read         -w FILE   FILE can be changed
+-x FILE      FILE can be run
+A -nt B      A is newer than B        A -ot B   A is older than B
+
+TEXTS
+-z TEXT      TEXT is empty            -n TEXT   TEXT is not empty
+A = B        the texts are the same   A != B    they are different
+
+NUMBERS
+A -eq B   A = B      A -ne B   A != B
+A -lt B   A < B      A -le B   A <= B
+A -gt B   A > B      A -ge B   A >= B
+(< and > cannot be used: the shell would read them as redirections.)
+
+COMBINING
+! EXPR       not          A -a B    and          A -o B    or
+( EXPR )     grouping
+
+NOTES
+Put variables in double quotes: if $name is empty, [ $name = x ]
+becomes [ = x ], a mistake, while [ "$name" = x ] works.
+
+EXAMPLES
+if [ -f notes.txt ]; then echo "found"; fi
+[ "$answer" = yes ] && echo "OK"
+while [ $n -lt 10 ]; do n=$((n + 1)); done
+
+SEE ALSO
+sh(1), true(1), false(1)

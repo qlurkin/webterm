@@ -1,0 +1,98 @@
+#!js
+// tr - replace or delete characters
+// usage: tr [-c] [-s] SET1 SET2     replace the characters of SET1 by those of SET2
+//        tr [-c] -d SET1            delete the characters of SET1
+//        tr -s SET1                 squeeze repeated characters of SET1 into one
+//   -c  use all the characters that are NOT in SET1
+// A set can contain ranges (a-z, 0-9), \n (newline), \t (tab), and classes:
+// [:lower:] [:upper:] [:alpha:] [:digit:] [:alnum:] [:space:] [:punct:]
+// tr reads the standard input only:
+//   tr a-z A-Z < poem.txt               in capitals
+//   tr -d '[:digit:]' < notes.txt       without digits
+//   tr -cs '[:alpha:]' '\n' < poem.txt  one word per line
+export default async function main(sys) {
+  const flags = { c: false, d: false, s: false };
+  const sets = [];
+  for (const a of sys.argv.slice(1)) {
+    if (/^-[cds]+$/.test(a) && !sets.length) for (const ch of a.slice(1)) flags[ch] = true;
+    else sets.push(a);
+  }
+  const need = flags.d ? (flags.s ? 2 : 1) : flags.s ? [1, 2] : 2;
+  if (Array.isArray(need) ? !need.includes(sets.length) : sets.length !== need) {
+    sys.stderr.write('usage: tr [-c] [-s] SET1 SET2   or   tr [-c] -d SET1   or   tr -s SET1\n');
+    return 1;
+  }
+  let set1, set2;
+  try {
+    set1 = expand(sets[0]);
+    set2 = sets[1] !== undefined ? expand(sets[1]) : null;
+  } catch (e) {
+    sys.stderr.write(`tr: ${e.message}\n`);
+    return 1;
+  }
+  const in1 = (ch) => set1.includes(ch) !== flags.c;
+  const translating = !flags.d && set2 !== null;
+  if (translating && !set2.length) { sys.stderr.write('tr: SET2 is empty\n'); return 1; }
+  const map = (ch) => {
+    if (flags.c) return set2[set2.length - 1];
+    const i = set1.lastIndexOf(ch);
+    return set2[Math.min(i, set2.length - 1)];
+  };
+  // the set whose repeated characters -s squeezes
+  const squeezeSet = flags.s ? (translating || flags.d ? (ch) => set2.includes(ch) : in1) : null;
+
+  const text = await sys.stdin.readAll();
+  let out = '';
+  let last = null;
+  for (const ch of text) {
+    let c = ch;
+    if (flags.d && in1(c)) continue;
+    if (translating && in1(c)) c = map(c);
+    if (squeezeSet && c === last && squeezeSet(c)) continue;
+    out += c;
+    last = c;
+  }
+  sys.stdout.write(out);
+  return 0;
+}
+
+const CLASSES = {
+  lower: 'abcdefghijklmnopqrstuvwxyz',
+  upper: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ',
+  digit: '0123456789',
+  space: ' \t\n\r\f\v',
+  punct: '!"#$%&\'()*+,-./:;<=>?@[\\]^_`{|}~',
+};
+CLASSES.alpha = CLASSES.lower + CLASSES.upper;
+CLASSES.alnum = CLASSES.alpha + CLASSES.digit;
+
+/** "a-c\n[:digit:]" -> ['a','b','c','\n','0',...] */
+function expand(set) {
+  const chars = [];
+  const items = [];
+  for (let i = 0; i < set.length; i++) {
+    const m = set.slice(i).match(/^\[:(\w+):\]/);
+    if (m) {
+      if (!CLASSES[m[1]]) throw new Error(`unknown class [:${m[1]}:]`);
+      items.push(...[...CLASSES[m[1]]].map((c) => ({ c, cls: true })));
+      i += m[0].length - 1;
+      continue;
+    }
+    let c = set[i];
+    if (c === '\\' && i + 1 < set.length) {
+      const e = set[++i];
+      c = { n: '\n', t: '\t', r: '\r', '\\': '\\' }[e] ?? e;
+    }
+    items.push({ c });
+  }
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    if (!it.cls && items[i + 1]?.c === '-' && !items[i + 1].cls && items[i + 2] && !items[i + 2].cls) {
+      const from = it.c.codePointAt(0), to = items[i + 2].c.codePointAt(0);
+      if (to < from) throw new Error(`the range ${it.c}-${items[i + 2].c} is backwards`);
+      for (let x = from; x <= to; x++) chars.push(String.fromCodePoint(x));
+      i += 2;
+    } else chars.push(it.c);
+  }
+  return chars;
+}

@@ -1,0 +1,42 @@
+#!js
+// seq - print a sequence of numbers
+// usage: seq [-s SEP] [-w] LAST
+//        seq [-s SEP] [-w] FIRST LAST
+//        seq [-s SEP] [-w] FIRST STEP LAST
+//   -s SEP  put SEP between the numbers instead of a newline
+//   -w      give all the numbers the same width (with zeros in front)
+//   seq 5            1 2 3 4 5 (one per line)
+//   seq 0 5 20       0 5 10 15 20
+//   for i in $(seq 3); do echo "round $i"; done
+export default async function main(sys) {
+  const args = sys.argv.slice(1);
+  let sep = '\n', wide = false;
+  const nums = [];
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '-s') { sep = (args[++i] ?? '').replace(/\\n/g, '\n').replace(/\\t/g, '\t'); }
+    else if (args[i] === '-w') wide = true;
+    else if (/^[-+]?(\d+\.?\d*|\.\d+)$/.test(args[i])) nums.push(args[i]);
+    else { sys.stderr.write(`seq: '${args[i]}' is not a number\n`); return 1; }
+  }
+  if (nums.length < 1 || nums.length > 3) { sys.stderr.write('usage: seq [FIRST [STEP]] LAST\n'); return 1; }
+  const [first, step, last] = nums.length === 1 ? ['1', '1', nums[0]] : nums.length === 2 ? [nums[0], '1', nums[1]] : nums;
+  const decimals = Math.max(...[first, step].map((n) => (n.split('.')[1] ?? '').length));
+  const a = Number(first), d = Number(step), z = Number(last);
+  if (d === 0) { sys.stderr.write('seq: the step cannot be 0\n'); return 1; }
+  const out = [];
+  for (let k = 0; ; k++) {
+    const x = a + k * d;
+    if (d > 0 ? x > z + 1e-9 : x < z - 1e-9) break;
+    out.push(x.toFixed(decimals));
+    if (out.length > 1e6) { sys.stderr.write('seq: too many numbers\n'); return 1; }
+  }
+  if (wide) {
+    const w = Math.max(...out.map((s) => s.replace('-', '').length));
+    for (let i = 0; i < out.length; i++) {
+      const neg = out[i].startsWith('-');
+      out[i] = (neg ? '-' : '') + out[i].replace('-', '').padStart(w, '0');
+    }
+  }
+  if (out.length) sys.stdout.write(out.join(sep) + '\n');
+  return 0;
+}

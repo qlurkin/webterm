@@ -1,0 +1,15 @@
+#!js
+// basename - the last part of a path
+// usage: basename PATH [SUFFIX]
+// Removes the directories: basename /home/student/notes.txt gives notes.txt.
+// With SUFFIX, also removes it from the end: basename notes.txt .txt gives notes.
+//   for f in *.txt; do cp "$f" "$(basename "$f" .txt).bak"; done
+export default async function main(sys) {
+  const [path, suffix] = sys.argv.slice(1);
+  if (path === undefined || sys.argv.length > 3) { sys.stderr.write('usage: basename PATH [SUFFIX]\n'); return 1; }
+  let name = path.replace(/\/+$/, '');
+  name = name === '' ? (path ? '/' : '') : name.slice(name.lastIndexOf('/') + 1);
+  if (suffix && name !== suffix && name.endsWith(suffix)) name = name.slice(0, -suffix.length);
+  sys.stdout.write(name + '\n');
+  return 0;
+}
