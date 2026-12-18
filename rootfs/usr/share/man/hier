@@ -12,6 +12,7 @@ All the files form one tree, starting at the root, /.
 /home        the users' home directories
 /home/NAME   your home (~): your files, and your settings in
              hidden files such as ~/.config/webterm.toml
+/mnt         folders of your computer, mounted with mount -p
 /tmp         temporary files
 /usr         more system files:
 /usr/include C header files (stdio.h...), for cc

@@ -1,0 +1,23 @@
+NAME
+umount - unmount a folder of your computer
+
+SYNOPSIS
+umount DIR
+
+DESCRIPTION
+Detach the folder of your computer mounted on DIR (see mount): its
+files disappear from DIR, which stays as an empty directory. On your
+computer, nothing is changed: the folder and its files stay.
+
+The changes not yet written are written first. The browser also
+forgets the folder: it is not mounted again after a reload.
+
+You cannot unmount the directory you are in (cd elsewhere first),
+nor /var, which holds the files of the web server.
+
+EXAMPLES
+cd
+umount /mnt/project
+
+SEE ALSO
+mount(1)

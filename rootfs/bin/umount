@@ -1,0 +1,29 @@
+#!js
+// umount - unmount a folder of your computer
+// usage: umount DIR
+// The files disappear from DIR, which stays as an empty directory; on your
+// computer, the folder and its files are not touched. The browser forgets the
+// folder: it is not mounted again when the page is reloaded.
+export default async function main(sys) {
+  const name = sys.argv[0].split('/').pop();
+  const args = sys.argv.slice(1);
+  if (args.length !== 1 || args[0].startsWith('-')) { sys.stderr.write(`usage: ${name} DIR\n`); return 2; }
+  const path = sys.fs.resolve(args[0]);
+  const host = sys.system.host;
+  const mounted = sys.system.mounts().find((m) => m.path === path);
+  if (mounted && !host.isHost(path)) {
+    sys.stderr.write(`${name}: ${path}: cannot be unmounted (${mounted.description})\n`);
+    return 1;
+  }
+  if (!mounted && !host.remembered().some((r) => r.path === path)) {
+    sys.stderr.write(`${name}: ${path}: not mounted\n`);
+    return 1;
+  }
+  const cwd = sys.cwd;
+  if (cwd === path || cwd.startsWith(path + '/')) {
+    sys.stderr.write(`${name}: ${path}: target is busy (you are inside it: cd somewhere else first)\n`);
+    return 1;
+  }
+  await host.unmount(path);
+  return 0;
+}

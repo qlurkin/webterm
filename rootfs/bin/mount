@@ -1,14 +1,59 @@
 #!js
-// mount - show where the files of each directory come from
-// usage: mount
+// mount - show the mounted file systems, or mount a folder of your computer
+// usage: mount               show where the files of each directory come from
+//        mount -p [DIR]      pick a folder of your computer and mount it on DIR
+//                            (default: /mnt/NAME, NAME being the folder's name)
+//        mount -r -p [DIR]   the same, read-only: nothing can change in it
+//        mount DIR           open again a folder mounted before the page was reloaded
 // On a computer, a disk, a USB stick or a network folder is "mounted" on a
 // directory: its files appear there, as if they were part of the same tree.
 // Here, everything is kept in your browser, except /var, whose files are
-// downloaded from the web server each time the page is opened.
+// downloaded from the web server, and the folders of your computer you mount.
 export default async function main(sys) {
+  let opts, args;
+  try { ({ opts, args } = sys.getopt(sys.argv.slice(1), 'prh')); } catch (e) {
+    sys.stderr.write(`mount: ${e.message}\nusage: mount [-r] -p [DIR]   or   mount DIR\n`); return 2;
+  }
+  if (opts.h) { sys.stdout.write('usage: mount              show the mounts\n       mount [-r] -p [DIR]  mount a folder of your computer\n       mount DIR            open again a folder mounted before\n'); return 0; }
+  if (args.length > 1) { sys.stderr.write('mount: too many arguments\n'); return 2; }
+  const host = sys.system.host;
+  if (!opts.p && !args.length) return list(sys, host);
+
+  const target = args.length ? sys.fs.resolve(args[0]) : null;
+  if (!opts.p && !host.remembered().some((r) => r.path === target)) {
+    sys.stderr.write(`mount: ${target}: no folder was mounted there before\n` +
+      `to choose a folder of your computer: mount -p ${args[0]}\n`);
+    return 1;
+  }
+  let done;
+  try {
+    if (target) host.check(target);
+    if (opts.p) sys.stdout.write('Choose a folder in the window the browser opens...\n');
+    done = await host.mount({ target, readonly: !!opts.r, pick: !!opts.p });
+  } catch (e) {
+    sys.stderr.write(`mount: ${e.message || e}\n`);
+    return 1;
+  }
+  if (!done) { sys.stderr.write('mount: cancelled\n'); return 1; }
+
+  const yellow = (s) => (sys.tty.isatty(sys.stdout) ? `\x1b[33m${s}\x1b[0m` : s);
+  sys.stdout.write(`Mounted on ${done.path}${done.readonly ? ' (read-only)' : ''}. Go there with: cd ${done.path}\n`);
+  if (done.copy) {
+    sys.stdout.write(yellow('This browser only gives a copy of the folder: it is read-only, and changes\n' +
+      'made on your computer will not appear. Chrome and Edge give the folder itself.') + '\n');
+  } else if (!done.readonly) {
+    sys.stdout.write(yellow('Warning: what you change here is changed on your computer, at once.\n' +
+      'A file removed here (rm) is deleted for good: it does NOT go to the trash.\n' +
+      'To be safe, mount it read-only: umount, then mount -r -p') + '\n');
+  }
+  return 0;
+}
+
+function list(sys, host) {
   const rows = [
     ['/', "your browser's storage (saved between visits)", 'read-write'],
     ...sys.system.mounts().map((m) => [m.path, m.description, m.readonly ? 'read-only' : 'read-write']),
+    ...host.remembered().map((r) => [r.path, `folder "${r.name}" of your computer`, `not open: mount ${r.path}`]),
   ];
   const w0 = Math.max(...rows.map((r) => r[0].length));
   const w1 = Math.max(...rows.map((r) => r[1].length));

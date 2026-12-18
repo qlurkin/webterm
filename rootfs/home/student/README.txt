@@ -41,6 +41,8 @@ home directory, /home/student).
    download notes.txt   save a file on your real computer (a folder: as a .zip)
    To bring files from your real computer, drag them onto the terminal:
    they are copied into the current directory.
+   mount -p          work directly in a folder of your real computer: it
+                     appears in /mnt (careful: rm deletes for good there!)
 
 5. Programs are files too
    ls /bin           every command is a file in /bin

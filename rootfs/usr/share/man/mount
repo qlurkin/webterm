@@ -1,16 +1,56 @@
 NAME
-mount - show where the files come from
+mount - show the mounts, or mount a folder of your computer
 
 SYNOPSIS
 mount
+mount [-r] -p [DIR]
+mount DIR
 
 DESCRIPTION
 On a computer, a disk, a USB stick or a network folder is "mounted"
 on a directory: its files appear there as part of the same tree.
 
-Here, everything is kept in your browser, except /var: its files are
-downloaded from the web server each time the page opens, and it is
-read-only.
+Without arguments, mount shows where the files come from: everything
+is kept in your browser, except /var (files downloaded from the web
+server each time the page opens, read-only) and the folders of your
+computer that you mounted.
+
+With -p, the browser asks you to choose a folder of your real
+computer, and its files appear in DIR (by default /mnt/NAME, NAME
+being the folder's name). DIR must be empty or not exist yet.
+
+Every change made in DIR is made at once in the real folder: files
+you create, edit, move or remove. Changes made on your computer, with
+another program, appear when you come back to the page.
+
+WARNING
+A file removed in a mounted folder (rm) is deleted from your computer
+for good: it does NOT go to the trash. Use -r if you only want to
+read the files.
+
+OPTIONS
+-p   pick a folder of your computer and mount it
+-r   read-only: nothing can be changed in the folder
+
+AFTER A RELOAD
+The browser remembers the folders you mounted. If it still allows
+access, they are mounted again when the page opens; otherwise the
+page tells you to type mount DIR, and the browser asks you again.
+umount makes it forget a folder.
+
+LIMITS
+Only Chrome and Edge give access to the folder itself. Firefox and
+Safari give a copy: read-only, and not updated. The whole folder is
+read when it is mounted: at most 5000 files and 200 MB. Programs
+made executable with chmod are not executable any more after the
+folder is mounted again (except scripts starting with #! and
+WebAssembly programs).
+
+EXAMPLES
+mount
+mount -p
+mount -r -p /mnt/photos
+mount /mnt/project
 
 SEE ALSO
-hier(7)
+umount(1), hier(7)
